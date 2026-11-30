@@ -343,10 +343,6 @@ rcl_ret_t rcl_logging_rosout_fini_publisher_for_node(rcl_node_t * node)
   if (RCL_RET_OK == status && node == entry.node) {
     return _rcl_logging_rosout_clear_logger_map_item(&entry);
   }
-  if (RCL_RET_OK == status) {
-    // delete all entries using this node
-    status = rcl_convert_rcutils_ret_to_rcl_ret(_rcl_logging_rosout_remove_logger_map(entry.node));
-  }
 
   return status;
 }
