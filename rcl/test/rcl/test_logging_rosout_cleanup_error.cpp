@@ -1,0 +1,153 @@
+// Copyright 2026 NVIDIA CORPORATION & AFFILIATES
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include <gtest/gtest.h>
+
+#include "osrf_testing_tools_cpp/scope_exit.hpp"
+#include "rcl/error_handling.h"
+#include "rcl/logging.h"
+#include "rcl/logging_rosout.h"
+#include "rcl/node_type_cache.h"
+#include "rcl/rcl.h"
+#include "rcutils/logging_macros.h"
+#include "rmw/error_handling.h"
+#include "rmw/rmw.h"
+#include "../mocking_utils/patch.hpp"
+
+class TestRosoutCleanupError : public ::testing::TestWithParam<bool>
+{
+protected:
+  void SetUp() override
+  {
+    auto allocator = rcl_get_default_allocator();
+    auto init_options = rcl_get_zero_initialized_init_options();
+    ASSERT_EQ(RCL_RET_OK, rcl_init_options_init(&init_options, allocator));
+    OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+    {
+      EXPECT_EQ(RCL_RET_OK, rcl_init_options_fini(&init_options));
+    });
+    ASSERT_EQ(RCL_RET_OK, rcl_init(0, nullptr, &init_options, &context_));
+    logging_cleanup_required_ = true;
+    ASSERT_EQ(RCL_RET_OK, rcl_logging_configure(&context_.global_arguments, &allocator));
+    ASSERT_EQ(RCL_RET_OK,
+      rcl_node_init(&node_, "cleanup_error", "/rosout_test", &context_, &options_));
+    if (rcl_logging_rosout_enabled() && options_.enable_rosout) {
+      ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&node_));
+    } else {
+      GTEST_SKIP() << "Rosout is disabled";
+    }
+  }
+
+  void TearDown() override
+  {
+    if (node_.impl) {
+      if (rcl_logging_rosout_enabled() && options_.enable_rosout) {
+        EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&node_));
+      }
+      EXPECT_EQ(RCL_RET_OK, rcl_node_fini(&node_));
+    }
+    if (context_.impl) {
+      if (rcl_context_is_valid(&context_)) {
+        EXPECT_EQ(RCL_RET_OK, rcl_shutdown(&context_));
+      }
+      EXPECT_EQ(RCL_RET_OK, rcl_context_fini(&context_));
+    }
+    if (logging_cleanup_required_) {
+      EXPECT_EQ(RCL_RET_OK, rcl_logging_fini());
+    }
+  }
+
+  void FinalizeWithError(bool global = false)
+  {
+    auto finalize = [&] {
+        return global ? rcl_logging_rosout_fini() :
+               rcl_logging_rosout_fini_publisher_for_node(&node_);
+      };
+    bool injected = false;
+    if (GetParam()) {
+      auto mock = mocking_utils::patch(
+        "lib:rcl", rcl_node_type_cache_unregister_type,
+        [&](auto && ...) {
+          injected = true;
+          RCL_SET_ERROR_MSG("Injected type-cache unregister failure");
+          return RCL_RET_ERROR;
+        });
+      EXPECT_EQ(RCL_RET_ERROR, finalize());
+    } else {
+      auto original_destroy = &rmw_destroy_publisher;
+      auto mock = mocking_utils::patch(
+        "lib:rcl", rmw_destroy_publisher,
+        [&](auto * node, auto * publisher) {
+          injected = true;
+          EXPECT_EQ(RMW_RET_OK, original_destroy(node, publisher));
+          RMW_SET_ERROR_MSG("Injected post-destruction middleware failure");
+          return RMW_RET_ERROR;
+        });
+      EXPECT_EQ(RCL_RET_ERROR, finalize());
+    }
+    rcl_reset_error();
+    ASSERT_TRUE(injected);
+  }
+
+  rcl_node_options_t options_ = rcl_node_get_default_options();
+  bool logging_cleanup_required_ = false;
+  rcl_context_t context_ = rcl_get_zero_initialized_context();
+  rcl_node_t node_ = rcl_get_zero_initialized_node();
+};
+
+TEST_P(TestRosoutCleanupError, normal_cleanup_control)
+{
+  ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&node_));
+  RCUTILS_LOG_INFO_NAMED(rcl_node_get_logger_name(&node_), "after successful cleanup");
+  EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&node_));
+}
+
+TEST_P(TestRosoutCleanupError, retry_after_error)
+{
+  ASSERT_NO_FATAL_FAILURE(FinalizeWithError());
+  EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&node_));
+}
+
+TEST_P(TestRosoutCleanupError, log_after_error)
+{
+  ASSERT_NO_FATAL_FAILURE(FinalizeWithError());
+  RCUTILS_LOG_INFO_NAMED(rcl_node_get_logger_name(&node_), "after failed cleanup");
+}
+
+TEST_P(TestRosoutCleanupError, global_shutdown_after_error)
+{
+  ASSERT_NO_FATAL_FAILURE(FinalizeWithError());
+  EXPECT_EQ(RCL_RET_OK, rcl_logging_fini());
+}
+
+TEST_P(TestRosoutCleanupError, global_cleanup_reports_error)
+{
+  ASSERT_NO_FATAL_FAILURE(FinalizeWithError(true));
+  EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini());
+}
+
+TEST_P(TestRosoutCleanupError, error_before_release_preserves_publisher)
+{
+  {
+    auto mock = mocking_utils::patch_and_return("lib:rcl", rcl_publisher_fini, RCL_RET_ERROR);
+    EXPECT_EQ(RCL_RET_ERROR, rcl_logging_rosout_fini_publisher_for_node(&node_));
+    rcl_reset_error();
+  }
+  const char * logger = rcl_node_get_logger_name(&node_);
+  ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "still_alive"));
+  EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_remove_sublogger(logger, "still_alive"));
+  EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&node_));
+}
+
+INSTANTIATE_TEST_SUITE_P(CleanupFailures, TestRosoutCleanupError, ::testing::Bool());
