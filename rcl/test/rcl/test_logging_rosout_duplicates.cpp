@@ -32,12 +32,17 @@ protected:
     auto allocator = rcl_get_default_allocator();
     auto init_options = rcl_get_zero_initialized_init_options();
     ASSERT_EQ(RCL_RET_OK, rcl_init_options_init(&init_options, allocator));
+    OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+    {
+      EXPECT_EQ(RCL_RET_OK, rcl_init_options_fini(&init_options));
+    });
     const char * argv[] = {"--ros-args", "--disable-rosout-logs"};
     const auto ret = std::get<0>(GetParam()) ?
       rcl_init(0, nullptr, &init_options, &context_) :
       rcl_init(2, argv, &init_options, &context_);
-    EXPECT_EQ(RCL_RET_OK, rcl_init_options_fini(&init_options));
     ASSERT_EQ(RCL_RET_OK, ret);
+    // Configuration can initialize some logging resources before returning an error.
+    logging_cleanup_required_ = true;
     ASSERT_EQ(RCL_RET_OK, rcl_logging_configure(&context_.global_arguments, &allocator));
     options_.enable_rosout = std::get<1>(GetParam());
     ASSERT_EQ(RCL_RET_OK,
@@ -64,13 +69,18 @@ protected:
         EXPECT_EQ(RCL_RET_OK, rcl_node_fini(node));
       }
     }
-    if (rcl_context_is_valid(&context_)) {
-      EXPECT_EQ(RCL_RET_OK, rcl_shutdown(&context_));
+    if (context_.impl) {
+      if (rcl_context_is_valid(&context_)) {
+        EXPECT_EQ(RCL_RET_OK, rcl_shutdown(&context_));
+      }
+      EXPECT_EQ(RCL_RET_OK, rcl_context_fini(&context_));
     }
-    EXPECT_EQ(RCL_RET_OK, rcl_context_fini(&context_));
-    EXPECT_EQ(RCL_RET_OK, rcl_logging_fini());
+    if (logging_cleanup_required_) {
+      EXPECT_EQ(RCL_RET_OK, rcl_logging_fini());
+    }
   }
 
+  bool logging_cleanup_required_ = false;
   rcl_node_options_t options_ = rcl_node_get_default_options();
   rcl_context_t context_ = rcl_get_zero_initialized_context();
   rcl_node_t owner_ = rcl_get_zero_initialized_node();
