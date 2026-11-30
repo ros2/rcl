@@ -14,6 +14,8 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+
 #include "osrf_testing_tools_cpp/scope_exit.hpp"
 #include "rcl/error_handling.h"
 #include "rcl/logging.h"
@@ -25,7 +27,9 @@
 #include "rmw/rmw.h"
 #include "../mocking_utils/patch.hpp"
 
-class TestRosoutCleanupError : public ::testing::TestWithParam<bool>
+enum class CleanupFailure {RmwDestroy, TypeCacheUnregister};
+
+class TestRosoutCleanupError : public ::testing::TestWithParam<CleanupFailure>
 {
 protected:
   void SetUp() override
@@ -75,7 +79,7 @@ protected:
                rcl_logging_rosout_fini_publisher_for_node(&node_);
       };
     bool injected = false;
-    if (GetParam()) {
+    if (GetParam() == CleanupFailure::TypeCacheUnregister) {
       auto mock = mocking_utils::patch(
         "lib:rcl", rcl_node_type_cache_unregister_type,
         [&](auto && ...) {
@@ -83,8 +87,11 @@ protected:
           RCL_SET_ERROR_MSG("Injected type-cache unregister failure");
           return RCL_RET_ERROR;
         });
-      EXPECT_EQ(RCL_RET_ERROR, finalize());
+      ASSERT_EQ(RCL_RET_ERROR, finalize());
+      EXPECT_NE(std::string::npos,
+        std::string(rcl_get_error_string().str).find("Injected type-cache unregister failure"));
     } else {
+      // Keep an unpatched function pointer to release the real middleware resource.
       auto original_destroy = &rmw_destroy_publisher;
       auto mock = mocking_utils::patch(
         "lib:rcl", rmw_destroy_publisher,
@@ -94,7 +101,10 @@ protected:
           RMW_SET_ERROR_MSG("Injected post-destruction middleware failure");
           return RMW_RET_ERROR;
         });
-      EXPECT_EQ(RCL_RET_ERROR, finalize());
+      ASSERT_EQ(RCL_RET_ERROR, finalize());
+      EXPECT_NE(std::string::npos,
+        std::string(rcl_get_error_string().str).find(
+        "Injected post-destruction middleware failure"));
     }
     rcl_reset_error();
     ASSERT_TRUE(injected);
@@ -121,8 +131,18 @@ TEST_P(TestRosoutCleanupError, retry_after_error)
 
 TEST_P(TestRosoutCleanupError, log_after_error)
 {
+  const char * logger = rcl_node_get_logger_name(&node_);
+  const std::string child = std::string(logger) + ".child";
+  const std::string grandchild = child + ".grandchild";
+  ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "child"));
+  ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "child"));
+  ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(child.c_str(), "grandchild"));
   ASSERT_NO_FATAL_FAILURE(FinalizeWithError());
-  RCUTILS_LOG_INFO_NAMED(rcl_node_get_logger_name(&node_), "after failed cleanup");
+  RCUTILS_LOG_INFO_NAMED(logger, "after failed cleanup");
+  RCUTILS_LOG_INFO_NAMED(child.c_str(), "after failed cleanup");
+  RCUTILS_LOG_INFO_NAMED(grandchild.c_str(), "after failed cleanup");
+  EXPECT_EQ(RCL_RET_NOT_FOUND, rcl_logging_rosout_add_sublogger(child.c_str(), "after_error"));
+  rcl_reset_error();
 }
 
 TEST_P(TestRosoutCleanupError, global_shutdown_after_error)
@@ -133,21 +153,39 @@ TEST_P(TestRosoutCleanupError, global_shutdown_after_error)
 
 TEST_P(TestRosoutCleanupError, global_cleanup_reports_error)
 {
+  auto other = rcl_get_zero_initialized_node();
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    if (other.impl) {
+      EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&other));
+      EXPECT_EQ(RCL_RET_OK, rcl_node_fini(&other));
+    }
+  });
+  ASSERT_EQ(RCL_RET_OK, rcl_node_init(&other, "other", "/rosout_test", &context_, &options_));
+  ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&other));
   ASSERT_NO_FATAL_FAILURE(FinalizeWithError(true));
   EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini());
 }
 
 TEST_P(TestRosoutCleanupError, error_before_release_preserves_publisher)
 {
-  {
-    auto mock = mocking_utils::patch_and_return("lib:rcl", rcl_publisher_fini, RCL_RET_ERROR);
-    EXPECT_EQ(RCL_RET_ERROR, rcl_logging_rosout_fini_publisher_for_node(&node_));
-    rcl_reset_error();
+  for (bool global : {false, true}) {
+    {
+      auto mock = mocking_utils::patch_and_return("lib:rcl", rcl_publisher_fini, RCL_RET_ERROR);
+      EXPECT_EQ(RCL_RET_ERROR, global ? rcl_logging_rosout_fini() :
+        rcl_logging_rosout_fini_publisher_for_node(&node_));
+      rcl_reset_error();
+    }
+    const char * logger = rcl_node_get_logger_name(&node_);
+    ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "still_alive"));
+    EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_remove_sublogger(logger, "still_alive"));
   }
-  const char * logger = rcl_node_get_logger_name(&node_);
-  ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "still_alive"));
-  EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_remove_sublogger(logger, "still_alive"));
   EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&node_));
 }
 
-INSTANTIATE_TEST_SUITE_P(CleanupFailures, TestRosoutCleanupError, ::testing::Bool());
+INSTANTIATE_TEST_SUITE_P(
+  CleanupFailures, TestRosoutCleanupError,
+  ::testing::Values(CleanupFailure::RmwDestroy, CleanupFailure::TypeCacheUnregister),
+  [](const ::testing::TestParamInfo<CleanupFailure> & info) {
+    return info.param == CleanupFailure::RmwDestroy ? "RmwDestroy" : "TypeCacheUnregister";
+  });

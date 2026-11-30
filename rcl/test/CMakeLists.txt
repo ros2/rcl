@@ -349,6 +349,7 @@ function(test_target)
     TEST_NAME test_logging_rosout${target_suffix}
     ENV ${rmw_implementation_env_var}
   )
+  ament_add_test_label(test_logging_rosout${target_suffix} mimick)
 
   ament_add_ros_isolated_gtest_test(test_namespace
     TEST_NAME test_namespace${target_suffix}

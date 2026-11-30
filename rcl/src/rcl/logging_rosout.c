@@ -131,10 +131,12 @@ _rcl_logging_rosout_clear_logger_map_item(void * value)
   rosout_map_entry_t * entry = (rosout_map_entry_t *)value;
   // Teardown publisher
   rcl_ret_t status = rcl_publisher_fini(&entry->publisher, entry->node);
-  if (RCL_RET_OK == status) {
-    // delete all entries using this node
-    status = rcl_convert_rcutils_ret_to_rcl_ret(
-      _rcl_logging_rosout_remove_logger_map(entry->node));
+  // Finalization can release the publisher even when it returns an error.
+  if (NULL == entry->publisher.impl) {
+    rcl_ret_t remove_status = _rcl_logging_rosout_remove_logger_map(entry->node);
+    if (RCL_RET_OK == status) {
+      status = remove_status;
+    }
   }
 
   return status;
@@ -164,7 +166,7 @@ _rcl_logging_rosout_clear_hashmap(
   while (RCUTILS_RET_OK == hashmap_ret) {
     status = predicate(entry);
     if (RCL_RET_OK != status) {
-      break;
+      return status;
     }
 
     hashmap_ret = rcutils_hash_map_get_next_key_and_data(map, NULL, &key, entry);
@@ -299,7 +301,7 @@ rcl_ret_t rcl_logging_rosout_fini_publisher_for_node(rcl_node_t * node)
   status = rcl_convert_rcutils_ret_to_rcl_ret(
     rcutils_hash_map_get(&__logger_map, &logger_name, &entry));
   if (RCL_RET_OK == status && node == entry.node) {
-    status = rcl_publisher_fini(&entry.publisher, entry.node);
+    return _rcl_logging_rosout_clear_logger_map_item(&entry);
   }
   if (RCL_RET_OK == status) {
     // delete all entries using this node
