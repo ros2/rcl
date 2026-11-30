@@ -120,6 +120,7 @@ rcl_logging_rosout_init_publisher_for_node(
  * Calling this for a non-owning node leaves the shared publisher registered. Calling it
  * for the owner stops rosout publication for all nodes sharing that logger name, even
  * if other nodes remain alive. Ownership is not transferred to a remaining node.
+ * Any remaining subordinate loggers using that publisher are also removed.
  *
  * <hr>
  * Attribute          | Adherence
