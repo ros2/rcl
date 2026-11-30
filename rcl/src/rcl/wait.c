@@ -166,7 +166,12 @@ fail:
     }
   }
   // A failed resize can leave the arrays it did manage to allocate behind. Release them.
-  (void)rcl_wait_set_resize(wait_set, 0, 0, 0, 0, 0, 0);
+  rcl_ret_t resize_ret = rcl_wait_set_resize(wait_set, 0, 0, 0, 0, 0, 0);
+  if (RCL_RET_OK != resize_ret) {
+    RCUTILS_LOG_ERROR_NAMED(
+      ROS_PACKAGE_NAME,
+      "failed to release wait set arrays during error handling (%d)", resize_ret);
+  }
   allocator.deallocate(wait_set->impl, wait_set->impl->allocator.state);
   wait_set->impl = NULL;
 
