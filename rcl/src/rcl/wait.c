@@ -165,6 +165,8 @@ fail:
       rcl_ret = RCL_RET_WAIT_SET_INVALID;
     }
   }
+  // A failed resize can leave the arrays it did manage to allocate behind. Release them.
+  (void)rcl_wait_set_resize(wait_set, 0, 0, 0, 0, 0, 0);
   allocator.deallocate(wait_set->impl, wait_set->impl->allocator.state);
   wait_set->impl = NULL;
 
