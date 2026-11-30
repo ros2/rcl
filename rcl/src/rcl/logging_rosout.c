@@ -277,9 +277,9 @@ rcl_ret_t rcl_logging_rosout_init_publisher_for_node(rcl_node_t * node)
       "rcl.logging_rosout",
       "Publisher already registered for node name: '%s'. If this is due to multiple nodes "
       "with the same name then all logs for the logger named '%s' will go out over "
-      "the existing publisher. As soon as any node with that name is destructed "
-      "it will unregister the publisher, preventing any further logs for that name from "
-      "being published on the rosout topic.",
+      "the existing publisher. When the node that created the publisher is destroyed, "
+      "it will unregister the publisher, preventing further logs for that name from "
+      "being published on the rosout topic, even if other nodes with that name remain alive.",
       node_name,
       logger_name);
     return RCL_RET_OK;
