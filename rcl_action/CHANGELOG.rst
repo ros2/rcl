@@ -2,6 +2,11 @@
 Changelog for package rcl_action
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Make rcl_send_response take a const response (`#1358 <https://github.com/ros2/rcl/issues/1358>`_)
+* Contributors: Tomoya Fujita
+
 10.6.0 (2026-11-10)
 -------------------
 
