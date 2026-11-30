@@ -21,6 +21,7 @@
 #include "rcl/logging.h"
 #include "rcl/logging_rosout.h"
 #include "rcl/node_type_cache.h"
+#include "rcl_logging_interface/rcl_logging_interface.h"
 #include "rcl/rcl.h"
 #include "rcutils/logging_macros.h"
 #include "rmw/error_handling.h"
@@ -28,6 +29,7 @@
 #include "../mocking_utils/patch.hpp"
 
 enum class CleanupFailure {RmwDestroy, TypeCacheUnregister};
+enum class CleanupScope {Publisher, Rosout, Logging};
 
 class TestRosoutCleanupError : public ::testing::TestWithParam<CleanupFailure>
 {
@@ -72,10 +74,13 @@ protected:
     }
   }
 
-  void FinalizeWithError(bool global = false)
+  void FinalizeWithError(CleanupScope scope = CleanupScope::Publisher)
   {
     auto finalize = [&] {
-        return global ? rcl_logging_rosout_fini() :
+        if (scope == CleanupScope::Logging) {
+          return rcl_logging_fini();
+        }
+        return scope == CleanupScope::Rosout ? rcl_logging_rosout_fini() :
                rcl_logging_rosout_fini_publisher_for_node(&node_);
       };
     bool injected = false;
@@ -108,6 +113,58 @@ protected:
     }
     rcl_reset_error();
     ASSERT_TRUE(injected);
+  }
+
+  void CheckGlobalShutdown(bool backend_failure)
+  {
+    auto other = rcl_get_zero_initialized_node();
+    OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+    {
+      if (other.impl) {
+        EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&other));
+        EXPECT_EQ(RCL_RET_OK, rcl_node_fini(&other));
+      }
+    });
+    ASSERT_EQ(RCL_RET_OK, rcl_node_init(&other, "other", "/rosout_test", &context_, &options_));
+    ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&other));
+    const char * logger = rcl_node_get_logger_name(&node_);
+    const std::string child = std::string(logger) + ".child";
+    ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "child"));
+    ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(child.c_str(), "grandchild"));
+
+    auto original_fini = &rcl_publisher_fini;
+    auto original_shutdown = &rcl_logging_external_shutdown;
+    int finalized = 0;
+    int shutdown_calls = 0;
+    {
+      auto publisher_mock = mocking_utils::patch(
+        "lib:rcl", rcl_publisher_fini,
+        [&](auto * publisher, auto * node) {
+          ++finalized;
+          return original_fini(publisher, node);
+        });
+      auto backend_mock = mocking_utils::patch(
+        "lib:rcl", rcl_logging_external_shutdown,
+        [&]() {
+          ++shutdown_calls;
+          auto status = original_shutdown();
+          if (backend_failure) {
+            RCL_SET_ERROR_MSG("Injected external shutdown failure");
+            return RCL_LOGGING_RET_ERROR;
+          }
+          return status;
+        });
+      ASSERT_NO_FATAL_FAILURE(FinalizeWithError(CleanupScope::Logging));
+      EXPECT_EQ(2, finalized);
+      EXPECT_EQ(1, shutdown_calls);
+    }
+
+    // Reconfiguration must work without retrying the failed shutdown.
+    auto allocator = rcl_get_default_allocator();
+    ASSERT_EQ(RCL_RET_OK, rcl_logging_configure(&context_.global_arguments, &allocator));
+    ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&node_));
+    ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "child"));
+    EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_remove_sublogger(logger, "child"));
   }
 
   rcl_node_options_t options_ = rcl_node_get_default_options();
@@ -163,7 +220,57 @@ TEST_P(TestRosoutCleanupError, global_cleanup_reports_error)
   });
   ASSERT_EQ(RCL_RET_OK, rcl_node_init(&other, "other", "/rosout_test", &context_, &options_));
   ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&other));
-  ASSERT_NO_FATAL_FAILURE(FinalizeWithError(true));
+  ASSERT_NO_FATAL_FAILURE(FinalizeWithError(CleanupScope::Rosout));
+  EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini());
+}
+
+TEST_P(TestRosoutCleanupError, global_shutdown_completes_after_error)
+{
+  ASSERT_NO_FATAL_FAILURE(CheckGlobalShutdown(false));
+}
+
+TEST_P(TestRosoutCleanupError, global_shutdown_preserves_first_error)
+{
+  ASSERT_NO_FATAL_FAILURE(CheckGlobalShutdown(true));
+}
+
+TEST_P(TestRosoutCleanupError, global_cleanup_preserves_live_publisher_and_cleans_others)
+{
+  auto other = rcl_get_zero_initialized_node();
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    if (other.impl) {
+      EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&other));
+      EXPECT_EQ(RCL_RET_OK, rcl_node_fini(&other));
+    }
+  });
+  ASSERT_EQ(RCL_RET_OK, rcl_node_init(&other, "other", "/rosout_test", &context_, &options_));
+  ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&other));
+  auto original_fini = &rcl_publisher_fini;
+  int other_finalized = 0;
+  rcl_node_t * failed_node = nullptr;
+  {
+    auto mock = mocking_utils::patch(
+      "lib:rcl", rcl_publisher_fini,
+      [&](auto * publisher, auto * node) {
+        if (!failed_node) {
+          failed_node = node;
+        }
+        if (node == failed_node) {
+          RCL_SET_ERROR_MSG("Injected failure before release");
+          return RCL_RET_ERROR;
+        }
+        ++other_finalized;
+        return original_fini(publisher, node);
+      });
+    EXPECT_EQ(RCL_RET_ERROR, rcl_logging_rosout_fini());
+    rcl_reset_error();
+    EXPECT_EQ(1, other_finalized);
+  }
+  ASSERT_NE(nullptr, failed_node);
+  const char * logger = rcl_node_get_logger_name(failed_node);
+  ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "still_alive"));
+  EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_remove_sublogger(logger, "still_alive"));
   EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini());
 }
 

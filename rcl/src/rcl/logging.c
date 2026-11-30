@@ -141,8 +141,20 @@ rcl_ret_t rcl_logging_fini(void)
   if (g_rcl_logging_rosout_enabled) {
     status = rcl_logging_rosout_fini();
   }
-  if (RCL_RET_OK == status && g_rcl_logging_ext_lib_enabled) {
-    status = rcl_logging_external_shutdown();
+  if (g_rcl_logging_ext_lib_enabled) {
+    rcl_error_state_t first_error = {0};
+    if (RCL_RET_OK != status) {
+      RCL_EXPECT_ERROR_IS_SET(status);
+      first_error = *rcl_get_error_state();
+      rcl_reset_error();
+    }
+    rcl_ret_t shutdown_status = rcl_logging_external_shutdown();
+    if (RCL_RET_OK != status) {
+      rcl_reset_error();
+      rcl_set_error_state(first_error.message, first_error.file, first_error.line_number);
+    } else {
+      status = shutdown_status;
+    }
   }
 
   return status;

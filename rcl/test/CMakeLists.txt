@@ -147,7 +147,9 @@ target_link_libraries(test_logging_rosout ${PROJECT_NAME} osrf_testing_tools_cpp
 ament_add_gtest_executable(test_logging_rosout_cleanup_error
   rcl/test_logging_rosout_cleanup_error.cpp
 )
-target_link_libraries(test_logging_rosout_cleanup_error ${PROJECT_NAME} mimick osrf_testing_tools_cpp::memory_tools)
+target_link_libraries(test_logging_rosout_cleanup_error
+  ${PROJECT_NAME} mimick osrf_testing_tools_cpp::memory_tools ${RCL_LOGGING_IMPL}::${RCL_LOGGING_IMPL}
+)
 
 ament_add_gtest_executable(test_namespace
   rcl/test_namespace.cpp
