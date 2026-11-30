@@ -927,7 +927,7 @@ TEST_F(TestPublisherFixture, test_mocks_fail_publisher_init) {
   }
   {
     // Internal failure when fini rcutils_string_map returns error, targets substitution_map fini
-    auto mock = mocking_utils::patch_and_return(
+    auto mock = mocking_utils::inject_on_return(
       "lib:rcl", rcutils_string_map_fini, RCUTILS_RET_ERROR);
     ret = rcl_publisher_init(&publisher, this->node_ptr, ts, topic_name, &publisher_options);
     EXPECT_EQ(RCL_RET_ERROR, ret) << rcl_get_error_string().str;
@@ -966,7 +966,7 @@ TEST_F(TestPublisherFixture, test_mock_publisher_fini_fail) {
   ASSERT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
 
   // Internal rmw failure destroying publisher
-  auto mock = mocking_utils::patch_and_return("lib:rcl", rmw_destroy_publisher, RMW_RET_ERROR);
+  auto mock = mocking_utils::inject_on_return("lib:rcl", rmw_destroy_publisher, RMW_RET_ERROR);
   ret = rcl_publisher_fini(&publisher, this->node_ptr);
   EXPECT_EQ(RCL_RET_ERROR, ret) << rcl_get_error_string().str;
   rcl_reset_error();
