@@ -340,6 +340,7 @@ rcl_ret_t rcl_logging_rosout_fini_publisher_for_node(rcl_node_t * node)
   // fini the publisher and remove the entry from the map
   status = rcl_convert_rcutils_ret_to_rcl_ret(
     rcutils_hash_map_get(&__logger_map, &logger_name, &entry));
+  // Duplicate nodes share the publisher; keep its entry until the owner finalizes it.
   if (RCL_RET_OK == status && node == entry.node) {
     return _rcl_logging_rosout_clear_logger_map_item(&entry);
   }
