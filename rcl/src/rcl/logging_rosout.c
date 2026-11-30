@@ -100,6 +100,9 @@ rcl_ret_t rcl_logging_rosout_init(const rcl_allocator_t * allocator)
 }
 
 static rcl_ret_t
+_rcl_logging_rosout_clear_sublogger_map_item(void * value);
+
+static rcl_ret_t
 _rcl_logging_rosout_remove_logger_map(rcl_node_t * node)
 {
   RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
@@ -113,6 +116,15 @@ _rcl_logging_rosout_remove_logger_map(rcl_node_t * node)
   while (RCL_RET_OK == status && RCUTILS_RET_OK == hashmap_ret) {
     if (entry.node == node) {
       status = rcl_convert_rcutils_ret_to_rcl_ret(rcutils_hash_map_unset(&__logger_map, &key));
+      if (RCL_RET_OK == status && rcutils_hash_map_key_exists(&__sublogger_map, &key)) {
+        rosout_sublogger_entry_t sublogger_entry;
+        status = rcl_convert_rcutils_ret_to_rcl_ret(
+          rcutils_hash_map_get(&__sublogger_map, &key, &sublogger_entry));
+        if (RCL_RET_OK == status) {
+          // The logger map must release this key before its backing name is freed.
+          status = _rcl_logging_rosout_clear_sublogger_map_item(&sublogger_entry);
+        }
+      }
       previous_key = NULL;
     } else {
       previous_key = key;
@@ -122,7 +134,10 @@ _rcl_logging_rosout_remove_logger_map(rcl_node_t * node)
         &__logger_map, previous_key ? &previous_key : NULL, &key, &entry);
     }
   }
-  return RCL_RET_OK;
+  if (RCL_RET_OK == status && RCUTILS_RET_HASH_MAP_NO_MORE_ENTRIES != hashmap_ret) {
+    status = rcl_convert_rcutils_ret_to_rcl_ret(hashmap_ret);
+  }
+  return status;
 }
 
 static rcl_ret_t
@@ -146,8 +161,10 @@ _rcl_logging_rosout_clear_sublogger_map_item(void * value)
   rosout_sublogger_entry_t * entry = (rosout_sublogger_entry_t *)value;
   rcl_ret_t status = rcl_convert_rcutils_ret_to_rcl_ret(
     rcutils_hash_map_unset(&__sublogger_map, &entry->name));
-  __rosout_allocator.deallocate(entry->name, __rosout_allocator.state);
-  __rosout_allocator.deallocate(entry->count, __rosout_allocator.state);
+  if (RCL_RET_OK == status) {
+    __rosout_allocator.deallocate(entry->name, __rosout_allocator.state);
+    __rosout_allocator.deallocate(entry->count, __rosout_allocator.state);
+  }
 
   return status;
 }
