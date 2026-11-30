@@ -300,10 +300,11 @@ rcl_ret_t rcl_logging_rosout_fini_publisher_for_node(rcl_node_t * node)
     rcutils_hash_map_get(&__logger_map, &logger_name, &entry));
   if (RCL_RET_OK == status && node == entry.node) {
     status = rcl_publisher_fini(&entry.publisher, entry.node);
-  }
-  if (RCL_RET_OK == status) {
-    // delete all entries using this node
-    status = rcl_convert_rcutils_ret_to_rcl_ret(_rcl_logging_rosout_remove_logger_map(entry.node));
+    if (RCL_RET_OK == status) {
+      // Only the owning node can remove the publisher's cleanup record.
+      status =
+        rcl_convert_rcutils_ret_to_rcl_ret(_rcl_logging_rosout_remove_logger_map(entry.node));
+    }
   }
 
   return status;

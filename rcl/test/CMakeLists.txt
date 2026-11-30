@@ -141,6 +141,7 @@ target_link_libraries(test_wait ${PROJECT_NAME} mimick osrf_testing_tools_cpp::m
 
 ament_add_gtest_executable(test_logging_rosout
   rcl/test_logging_rosout.cpp
+  rcl/test_logging_rosout_duplicates.cpp
 )
 target_link_libraries(test_logging_rosout ${PROJECT_NAME} osrf_testing_tools_cpp::memory_tools rcl_interfaces::rcl_interfaces)
 
