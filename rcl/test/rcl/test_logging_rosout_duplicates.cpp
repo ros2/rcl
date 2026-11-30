@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <tuple>
 
 #include "osrf_testing_tools_cpp/scope_exit.hpp"
 #include "rcl/error_handling.h"
@@ -22,7 +23,8 @@
 #include "rcl/logging_rosout.h"
 #include "rcl/rcl.h"
 
-class TestLoggingRosoutDuplicates : public ::testing::Test
+class TestLoggingRosoutDuplicates
+  : public ::testing::Test, public ::testing::WithParamInterface<std::tuple<bool, bool>>
 {
 protected:
   void SetUp() override
@@ -30,23 +32,35 @@ protected:
     auto allocator = rcl_get_default_allocator();
     auto init_options = rcl_get_zero_initialized_init_options();
     ASSERT_EQ(RCL_RET_OK, rcl_init_options_init(&init_options, allocator));
-    const auto ret = rcl_init(0, nullptr, &init_options, &context_);
+    const char * argv[] = {"--ros-args", "--disable-rosout-logs"};
+    const auto ret = std::get<0>(GetParam()) ?
+      rcl_init(0, nullptr, &init_options, &context_) :
+      rcl_init(2, argv, &init_options, &context_);
     EXPECT_EQ(RCL_RET_OK, rcl_init_options_fini(&init_options));
     ASSERT_EQ(RCL_RET_OK, ret);
     ASSERT_EQ(RCL_RET_OK, rcl_logging_configure(&context_.global_arguments, &allocator));
-    auto options = rcl_node_get_default_options();
-    ASSERT_EQ(RCL_RET_OK, rcl_node_init(&owner_, "duplicate", "/rosout_test", &context_, &options));
-    ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&owner_));
+    options_.enable_rosout = std::get<1>(GetParam());
+    ASSERT_EQ(RCL_RET_OK,
+      rcl_node_init(&owner_, "duplicate", "/rosout_test", &context_, &options_));
+    if (rcl_logging_rosout_enabled() && options_.enable_rosout) {
+      ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&owner_));
+    }
     ASSERT_EQ(
-      RCL_RET_OK, rcl_node_init(&duplicate_, "duplicate", "/rosout_test", &context_, &options));
-    ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&duplicate_));
+      RCL_RET_OK, rcl_node_init(&duplicate_, "duplicate", "/rosout_test", &context_, &options_));
+    if (rcl_logging_rosout_enabled() && options_.enable_rosout) {
+      ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&duplicate_));
+    } else {
+      GTEST_SKIP() << "Rosout is disabled";
+    }
   }
 
   void TearDown() override
   {
     for (auto * node : {&duplicate_, &owner_}) {
       if (node->impl) {
-        EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(node));
+        if (rcl_logging_rosout_enabled() && options_.enable_rosout) {
+          EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(node));
+        }
         EXPECT_EQ(RCL_RET_OK, rcl_node_fini(node));
       }
     }
@@ -57,12 +71,13 @@ protected:
     EXPECT_EQ(RCL_RET_OK, rcl_logging_fini());
   }
 
+  rcl_node_options_t options_ = rcl_node_get_default_options();
   rcl_context_t context_ = rcl_get_zero_initialized_context();
   rcl_node_t owner_ = rcl_get_zero_initialized_node();
   rcl_node_t duplicate_ = rcl_get_zero_initialized_node();
 };
 
-TEST_F(TestLoggingRosoutDuplicates, duplicate_destroyed_first_preserves_owner)
+TEST_P(TestLoggingRosoutDuplicates, duplicate_destroyed_first_preserves_owner)
 {
   const char * logger = rcl_node_get_logger_name(&owner_);
   ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "existing_child"));
@@ -78,7 +93,7 @@ TEST_F(TestLoggingRosoutDuplicates, duplicate_destroyed_first_preserves_owner)
   }
 }
 
-TEST_F(TestLoggingRosoutDuplicates, owner_destroyed_first_removes_publisher)
+TEST_P(TestLoggingRosoutDuplicates, owner_destroyed_first_removes_publisher)
 {
   ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&owner_));
   EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&duplicate_));
@@ -87,7 +102,7 @@ TEST_F(TestLoggingRosoutDuplicates, owner_destroyed_first_removes_publisher)
   rcl_reset_error();
 }
 
-TEST_F(TestLoggingRosoutDuplicates, owner_cleanup_releases_sublogger_metadata)
+TEST_P(TestLoggingRosoutDuplicates, owner_cleanup_releases_sublogger_metadata)
 {
   const char * logger = rcl_node_get_logger_name(&owner_);
   const std::string child = std::string(logger) + ".child";
@@ -105,7 +120,7 @@ TEST_F(TestLoggingRosoutDuplicates, owner_cleanup_releases_sublogger_metadata)
   rcl_reset_error();
 }
 
-TEST_F(TestLoggingRosoutDuplicates, global_cleanup_releases_sublogger_metadata)
+TEST_P(TestLoggingRosoutDuplicates, global_cleanup_releases_sublogger_metadata)
 {
   const char * logger = rcl_node_get_logger_name(&owner_);
   const std::string child = std::string(logger) + ".child";
@@ -115,7 +130,7 @@ TEST_F(TestLoggingRosoutDuplicates, global_cleanup_releases_sublogger_metadata)
   EXPECT_EQ(RCL_RET_OK, rcl_logging_fini());
 }
 
-TEST_F(TestLoggingRosoutDuplicates, owner_cleanup_preserves_other_node_subloggers)
+TEST_P(TestLoggingRosoutDuplicates, owner_cleanup_preserves_other_node_subloggers)
 {
   auto other = rcl_get_zero_initialized_node();
   OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
@@ -133,3 +148,7 @@ TEST_F(TestLoggingRosoutDuplicates, owner_cleanup_preserves_other_node_sublogger
   ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&owner_));
   EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_remove_sublogger(other_logger, "child"));
 }
+
+INSTANTIATE_TEST_SUITE_P(
+  RosoutOptions, TestLoggingRosoutDuplicates,
+  ::testing::Combine(::testing::Bool(), ::testing::Bool()));
