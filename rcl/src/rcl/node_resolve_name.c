@@ -121,6 +121,9 @@ cleanup:
     if (RCL_RET_OK == ret) {
       RCL_SET_ERROR_MSG(error.str);
       ret = RCL_RET_ERROR;
+      // The output was already handed over, but the caller does not free it on error.
+      allocator.deallocate(*output_topic_name, allocator.state);
+      *output_topic_name = NULL;
     } else {
       RCUTILS_LOG_ERROR_NAMED(
         ROS_PACKAGE_NAME,
