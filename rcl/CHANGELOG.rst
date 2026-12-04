@@ -2,6 +2,11 @@
 Changelog for package rcl
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
+5.3.14 (2026-12-04)
+-------------------
+* Fix loop in 'test_two_timers*' tests (`#1338 <https://github.com/ros2/rcl/issues/1338>`_) (`#1346 <https://github.com/ros2/rcl/issues/1346>`_)
+* Contributors: mergify[bot]
+
 5.3.13 (2026-04-20)
 -------------------
 * Added rcl_timer_get_next_call_time (`#1146 <https://github.com/ros2/rcl/issues/1146>`_) (`#1237 <https://github.com/ros2/rcl/issues/1237>`_)
