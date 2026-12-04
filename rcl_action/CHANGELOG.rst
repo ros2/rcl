@@ -2,6 +2,9 @@
 Changelog for package rcl_action
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+9.2.12 (2026-12-04)
+-------------------
+
 9.2.11 (2026-06-08)
 -------------------
 * fix: Prevent short time endless loop in expire_timer (`#1303 <https://github.com/ros2/rcl/issues/1303>`_) (`#1305 <https://github.com/ros2/rcl/issues/1305>`_)

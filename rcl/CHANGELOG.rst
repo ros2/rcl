@@ -2,6 +2,12 @@
 Changelog for package rcl
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
+9.2.12 (2026-12-04)
+-------------------
+* Add rcl_timer_set_on_schedule_change_callback (backport `#1352 <https://github.com/ros2/rcl/issues/1352>`_) (`#1360 <https://github.com/ros2/rcl/issues/1360>`_)
+* Fix loop in 'test_two_timers*' tests (`#1338 <https://github.com/ros2/rcl/issues/1338>`_) (`#1345 <https://github.com/ros2/rcl/issues/1345>`_)
+* Contributors: mergify[bot]
+
 9.2.11 (2026-06-08)
 -------------------
 
