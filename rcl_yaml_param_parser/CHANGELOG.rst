@@ -2,6 +2,9 @@
 Changelog for package rcl_yaml_param_parser
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+10.4.6 (2026-12-04)
+-------------------
+
 10.4.5 (2026-08-31)
 -------------------
 * rcl_yaml_param_parser: Fix build on MacOS (`#1327 <https://github.com/ros2/rcl/issues/1327>`_) (`#1329 <https://github.com/ros2/rcl/issues/1329>`_)
