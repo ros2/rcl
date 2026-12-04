@@ -144,6 +144,13 @@ ament_add_gtest_executable(test_logging_rosout
 )
 target_link_libraries(test_logging_rosout ${PROJECT_NAME} osrf_testing_tools_cpp::memory_tools rcl_interfaces::rcl_interfaces)
 
+ament_add_gtest_executable(test_logging_rosout_cleanup_error
+  rcl/test_logging_rosout_cleanup_error.cpp
+)
+target_link_libraries(test_logging_rosout_cleanup_error
+  ${PROJECT_NAME} mimick osrf_testing_tools_cpp::memory_tools ${RCL_LOGGING_IMPL}::${RCL_LOGGING_IMPL}
+)
+
 ament_add_gtest_executable(test_namespace
   rcl/test_namespace.cpp
 )
@@ -191,7 +198,7 @@ foreach(_rcl_test_target
     test_info_by_topic test_info_by_service test_count_matched test_get_actual_qos
     test_init test_node test_remap test_remap_integration test_guard_condition
     test_publisher test_publisher_wait_all_ack test_events test_wait
-    test_logging_rosout test_namespace test_rmw_impl_id_check_func
+    test_logging_rosout test_logging_rosout_cleanup_error test_namespace test_rmw_impl_id_check_func
     test_network_flow_endpoints test_service_event_publisher
     test_type_description_conversions test_node_type_cache
     test_get_type_description_service)
@@ -348,6 +355,12 @@ function(test_target)
     TEST_NAME test_logging_rosout${target_suffix}
     ENV ${rmw_implementation_env_var}
   )
+
+  ament_add_ros_isolated_gtest_test(test_logging_rosout_cleanup_error
+    TEST_NAME test_logging_rosout_cleanup_error${target_suffix}
+    ENV ${rmw_implementation_env_var}
+  )
+  ament_add_test_label(test_logging_rosout_cleanup_error${target_suffix} mimick)
 
   ament_add_ros_isolated_gtest_test(test_namespace
     TEST_NAME test_namespace${target_suffix}
