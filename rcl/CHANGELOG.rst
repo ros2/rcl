@@ -2,6 +2,13 @@
 Changelog for package rcl
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
+10.6.2 (2026-12-04)
+-------------------
+* Invalidate released rosout publishers after finalization errors (`#1373 <https://github.com/ros2/rcl/issues/1373>`_)
+* Free the resolved name when finalizing the substitution map fails (`#1369 <https://github.com/ros2/rcl/issues/1369>`_)
+* Fix leaks in rcl_wait_set_init and rcl_wait_set_resize on allocation failure (`#1370 <https://github.com/ros2/rcl/issues/1370>`_)
+* Contributors: Michael Carroll, charleysaintNV
+
 10.6.1 (2026-11-30)
 -------------------
 * Remove support for deprecated remap rules outside of --ros-args (`#1365 <https://github.com/ros2/rcl/issues/1365>`_)
