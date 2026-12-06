@@ -23,11 +23,43 @@
 #include "rcl_interfaces/msg/log.h"
 #include "rcl_logging_interface/rcl_logging_interface.h"
 #include "rcl/rcl.h"
+#include "rcutils/allocator.h"
+#include "rcutils/error_handling.h"
 #include "rcutils/logging_macros.h"
+#include "rcutils/shared_library.h"
 #include "rcutils/types/hash_map.h"
 #include "rmw/error_handling.h"
 #include "rmw/rmw.h"
 #include "../mocking_utils/patch.hpp"
+
+// Looks a function up in the library that defines it.
+// A pointer to the function taken in this executable can resolve to an entry that the mocks
+// patch too, in which case calling it from within a mock would recurse.
+template<typename FunctionT>
+FunctionT * get_real_function(const char * library_name, const char * function_name)
+{
+  char library_path[256];
+  auto library = rcutils_get_zero_initialized_shared_library();
+  if (
+    RCUTILS_RET_OK != rcutils_get_platform_library_name(
+      library_name, library_path, sizeof(library_path), false) ||
+    RCUTILS_RET_OK != rcutils_load_shared_library(
+      &library, library_path, rcutils_get_default_allocator()))
+  {
+    rcutils_reset_error();
+    return nullptr;
+  }
+  auto * function = reinterpret_cast<FunctionT *>(rcutils_get_symbol(&library, function_name));
+  // The library stays loaded, since rcl depends on it.
+  if (RCUTILS_RET_OK != rcutils_unload_shared_library(&library)) {
+    function = nullptr;
+  }
+  rcutils_reset_error();
+  return function;
+}
+
+#define REAL_FUNCTION(library_name, function) \
+  get_real_function<decltype(function)>(library_name, #function)
 
 enum class CleanupFailure {RmwDestroy, TypeCacheUnregister};
 enum class CleanupScope {Publisher, Rosout, Logging};
@@ -37,6 +69,9 @@ class TestRosoutCleanupError : public ::testing::TestWithParam<CleanupFailure>
 protected:
   void SetUp() override
   {
+    ASSERT_NE(nullptr, real_destroy_publisher_);
+    ASSERT_NE(nullptr, real_hash_map_set_);
+    ASSERT_NE(nullptr, real_external_shutdown_);
     auto allocator = rcl_get_default_allocator();
     auto init_options = rcl_get_zero_initialized_init_options();
     ASSERT_EQ(RCL_RET_OK, rcl_init_options_init(&init_options, allocator));
@@ -97,22 +132,20 @@ protected:
       };
     bool injected = false;
     // Only functions that rcl imports are patched: calls within rcl cannot be intercepted
-    // on Windows.  Keep unpatched function pointers to perform the real operations.
-    auto original_destroy = &rmw_destroy_publisher;
+    // on Windows.
     if (GetParam() == CleanupFailure::TypeCacheUnregister) {
-      auto original_set = &rcutils_hash_map_set;
       auto destroy_mock = mocking_utils::patch(
         "lib:rcl", rmw_destroy_publisher,
         [&](auto * node, auto * publisher) {
           ++destroyed_publishers_;
-          return original_destroy(node, publisher);
+          return real_destroy_publisher_(node, publisher);
         });
       // While releasing a publisher, rcl only sets a hash map entry to update the type cache.
       auto mock = mocking_utils::patch(
         "lib:rcl", rcutils_hash_map_set,
         [&](auto * map, auto * key, auto * value) {
           injected = true;
-          EXPECT_EQ(RCUTILS_RET_OK, original_set(map, key, value));
+          EXPECT_EQ(RCUTILS_RET_OK, real_hash_map_set_(map, key, value));
           return RCUTILS_RET_ERROR;
         });
       ASSERT_EQ(RCL_RET_ERROR, finalize());
@@ -124,7 +157,7 @@ protected:
         [&](auto * node, auto * publisher) {
           injected = true;
           ++destroyed_publishers_;
-          EXPECT_EQ(RMW_RET_OK, original_destroy(node, publisher));
+          EXPECT_EQ(RMW_RET_OK, real_destroy_publisher_(node, publisher));
           RMW_SET_ERROR_MSG("Injected post-destruction middleware failure");
           return RMW_RET_ERROR;
         });
@@ -154,14 +187,13 @@ protected:
     ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "child"));
     ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(child.c_str(), "grandchild"));
 
-    auto original_shutdown = &rcl_logging_external_shutdown;
     int shutdown_calls = 0;
     {
       auto backend_mock = mocking_utils::patch(
         "lib:rcl", rcl_logging_external_shutdown,
         [&]() {
           ++shutdown_calls;
-          auto status = original_shutdown();
+          auto status = real_external_shutdown_();
           if (backend_failure) {
             RCL_SET_ERROR_MSG("Injected external shutdown failure");
             return RCL_LOGGING_RET_ERROR;
@@ -192,6 +224,12 @@ protected:
     return ret;
   }
 
+  decltype(rmw_destroy_publisher) * real_destroy_publisher_ =
+    REAL_FUNCTION("rmw_implementation", rmw_destroy_publisher);
+  decltype(rcutils_hash_map_set) * real_hash_map_set_ =
+    REAL_FUNCTION("rcutils", rcutils_hash_map_set);
+  decltype(rcl_logging_external_shutdown) * real_external_shutdown_ =
+    REAL_FUNCTION(RCL_LOGGING_IMPL_NAME, rcl_logging_external_shutdown);
   rcl_node_options_t options_ = rcl_node_get_default_options();
   bool logging_cleanup_required_ = false;
   int destroyed_publishers_ = 0;
@@ -273,14 +311,13 @@ TEST_P(TestRosoutCleanupError, global_cleanup_preserves_live_publisher_and_clean
   });
   ASSERT_EQ(RCL_RET_OK, rcl_node_init(&other, "other", "/rosout_test", &context_, &options_));
   ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&other));
-  auto original_destroy = &rmw_destroy_publisher;
   int other_finalized = 0;
   {
     auto mock = mocking_utils::patch(
       "lib:rcl", rmw_destroy_publisher,
       [&](auto * node, auto * publisher) {
         ++other_finalized;
-        return original_destroy(node, publisher);
+        return real_destroy_publisher_(node, publisher);
       });
     EXPECT_EQ(RCL_RET_NODE_INVALID, FinalizeWithInvalidNode(true));
     rcl_reset_error();
