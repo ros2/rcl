@@ -150,8 +150,16 @@ ament_add_gtest_executable(test_logging_rosout_cleanup_error
 target_link_libraries(test_logging_rosout_cleanup_error
   ${PROJECT_NAME} mimick osrf_testing_tools_cpp::memory_tools rcl_interfaces::rcl_interfaces ${RCL_LOGGING_IMPL}::${RCL_LOGGING_IMPL}
 )
-target_compile_definitions(test_logging_rosout_cleanup_error
-  PRIVATE RCL_LOGGING_IMPL_NAME="${RCL_LOGGING_IMPL}"
+# When the RMW implementation is selected at build time, rcl links against it directly.
+get_target_property(_rmw_library_type rmw_implementation::rmw_implementation TYPE)
+if(_rmw_library_type STREQUAL "INTERFACE_LIBRARY")
+  get_default_rmw_implementation(_rmw_library_name)
+else()
+  set(_rmw_library_name "rmw_implementation")
+endif()
+target_compile_definitions(test_logging_rosout_cleanup_error PRIVATE
+  RCL_LOGGING_IMPL_NAME="${RCL_LOGGING_IMPL}"
+  RMW_LIBRARY_NAME="${_rmw_library_name}"
 )
 
 ament_add_gtest_executable(test_namespace

@@ -225,7 +225,7 @@ protected:
   }
 
   decltype(rmw_destroy_publisher) * real_destroy_publisher_ =
-    REAL_FUNCTION("rmw_implementation", rmw_destroy_publisher);
+    REAL_FUNCTION(RMW_LIBRARY_NAME, rmw_destroy_publisher);
   decltype(rcutils_hash_map_set) * real_hash_map_set_ =
     REAL_FUNCTION("rcutils", rcutils_hash_map_set);
   decltype(rcl_logging_external_shutdown) * real_external_shutdown_ =
