@@ -20,10 +20,11 @@
 #include "rcl/error_handling.h"
 #include "rcl/logging.h"
 #include "rcl/logging_rosout.h"
-#include "rcl/node_type_cache.h"
+#include "rcl_interfaces/msg/log.h"
 #include "rcl_logging_interface/rcl_logging_interface.h"
 #include "rcl/rcl.h"
 #include "rcutils/logging_macros.h"
+#include "rcutils/types/hash_map.h"
 #include "rmw/error_handling.h"
 #include "rmw/rmw.h"
 #include "../mocking_utils/patch.hpp"
@@ -53,6 +54,14 @@ protected:
     } else {
       GTEST_SKIP() << "Rosout is disabled";
     }
+    // A second user of the Log type keeps its type-cache entry alive, so releasing the
+    // rosout publisher updates the entry through rcutils instead of removing it.
+    auto publisher_options = rcl_publisher_get_default_options();
+    ASSERT_EQ(RCL_RET_OK,
+      rcl_publisher_init(
+        &type_user_, &node_,
+        rosidl_typesupport_c__get_message_type_support_handle__rcl_interfaces__msg__Log(),
+        "type_user", &publisher_options));
   }
 
   void TearDown() override
@@ -60,6 +69,9 @@ protected:
     if (node_.impl) {
       if (rcl_logging_rosout_enabled() && options_.enable_rosout) {
         EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini_publisher_for_node(&node_));
+      }
+      if (type_user_.impl) {
+        EXPECT_EQ(RCL_RET_OK, rcl_publisher_fini(&type_user_, &node_));
       }
       EXPECT_EQ(RCL_RET_OK, rcl_node_fini(&node_));
     }
@@ -84,24 +96,34 @@ protected:
                rcl_logging_rosout_fini_publisher_for_node(&node_);
       };
     bool injected = false;
+    // Only functions that rcl imports are patched: calls within rcl cannot be intercepted
+    // on Windows.  Keep unpatched function pointers to perform the real operations.
+    auto original_destroy = &rmw_destroy_publisher;
     if (GetParam() == CleanupFailure::TypeCacheUnregister) {
+      auto original_set = &rcutils_hash_map_set;
+      auto destroy_mock = mocking_utils::patch(
+        "lib:rcl", rmw_destroy_publisher,
+        [&](auto * node, auto * publisher) {
+          ++destroyed_publishers_;
+          return original_destroy(node, publisher);
+        });
+      // While releasing a publisher, rcl only sets a hash map entry to update the type cache.
       auto mock = mocking_utils::patch(
-        "lib:rcl", rcl_node_type_cache_unregister_type,
-        [&](auto && ...) {
+        "lib:rcl", rcutils_hash_map_set,
+        [&](auto * map, auto * key, auto * value) {
           injected = true;
-          RCL_SET_ERROR_MSG("Injected type-cache unregister failure");
-          return RCL_RET_ERROR;
+          EXPECT_EQ(RCUTILS_RET_OK, original_set(map, key, value));
+          return RCUTILS_RET_ERROR;
         });
       ASSERT_EQ(RCL_RET_ERROR, finalize());
       EXPECT_NE(std::string::npos,
-        std::string(rcl_get_error_string().str).find("Injected type-cache unregister failure"));
+        std::string(rcl_get_error_string().str).find("Failed to update type info"));
     } else {
-      // Keep an unpatched function pointer to release the real middleware resource.
-      auto original_destroy = &rmw_destroy_publisher;
       auto mock = mocking_utils::patch(
         "lib:rcl", rmw_destroy_publisher,
         [&](auto * node, auto * publisher) {
           injected = true;
+          ++destroyed_publishers_;
           EXPECT_EQ(RMW_RET_OK, original_destroy(node, publisher));
           RMW_SET_ERROR_MSG("Injected post-destruction middleware failure");
           return RMW_RET_ERROR;
@@ -132,17 +154,9 @@ protected:
     ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "child"));
     ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(child.c_str(), "grandchild"));
 
-    auto original_fini = &rcl_publisher_fini;
     auto original_shutdown = &rcl_logging_external_shutdown;
-    int finalized = 0;
     int shutdown_calls = 0;
     {
-      auto publisher_mock = mocking_utils::patch(
-        "lib:rcl", rcl_publisher_fini,
-        [&](auto * publisher, auto * node) {
-          ++finalized;
-          return original_fini(publisher, node);
-        });
       auto backend_mock = mocking_utils::patch(
         "lib:rcl", rcl_logging_external_shutdown,
         [&]() {
@@ -155,7 +169,7 @@ protected:
           return status;
         });
       ASSERT_NO_FATAL_FAILURE(FinalizeWithError(CleanupScope::Logging));
-      EXPECT_EQ(2, finalized);
+      EXPECT_EQ(2, destroyed_publishers_);
       EXPECT_EQ(1, shutdown_calls);
     }
 
@@ -167,8 +181,21 @@ protected:
     EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_remove_sublogger(logger, "child"));
   }
 
+  // An invalid node makes rcl_publisher_fini() fail before it releases anything.
+  rcl_ret_t FinalizeWithInvalidNode(bool global)
+  {
+    auto * impl = node_.impl;
+    node_.impl = nullptr;
+    auto ret = global ? rcl_logging_rosout_fini() :
+      rcl_logging_rosout_fini_publisher_for_node(&node_);
+    node_.impl = impl;
+    return ret;
+  }
+
   rcl_node_options_t options_ = rcl_node_get_default_options();
   bool logging_cleanup_required_ = false;
+  int destroyed_publishers_ = 0;
+  rcl_publisher_t type_user_ = rcl_get_zero_initialized_publisher();
   rcl_context_t context_ = rcl_get_zero_initialized_context();
   rcl_node_t node_ = rcl_get_zero_initialized_node();
 };
@@ -246,29 +273,23 @@ TEST_P(TestRosoutCleanupError, global_cleanup_preserves_live_publisher_and_clean
   });
   ASSERT_EQ(RCL_RET_OK, rcl_node_init(&other, "other", "/rosout_test", &context_, &options_));
   ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_init_publisher_for_node(&other));
-  auto original_fini = &rcl_publisher_fini;
+  auto original_destroy = &rmw_destroy_publisher;
   int other_finalized = 0;
-  rcl_node_t * failed_node = nullptr;
   {
     auto mock = mocking_utils::patch(
-      "lib:rcl", rcl_publisher_fini,
-      [&](auto * publisher, auto * node) {
-        if (!failed_node) {
-          failed_node = node;
-        }
-        if (node == failed_node) {
-          RCL_SET_ERROR_MSG("Injected failure before release");
-          return RCL_RET_ERROR;
-        }
+      "lib:rcl", rmw_destroy_publisher,
+      [&](auto * node, auto * publisher) {
         ++other_finalized;
-        return original_fini(publisher, node);
+        return original_destroy(node, publisher);
       });
-    EXPECT_EQ(RCL_RET_ERROR, rcl_logging_rosout_fini());
+    EXPECT_EQ(RCL_RET_NODE_INVALID, FinalizeWithInvalidNode(true));
     rcl_reset_error();
     EXPECT_EQ(1, other_finalized);
   }
-  ASSERT_NE(nullptr, failed_node);
-  const char * logger = rcl_node_get_logger_name(failed_node);
+  EXPECT_EQ(RCL_RET_NOT_FOUND,
+    rcl_logging_rosout_add_sublogger(rcl_node_get_logger_name(&other), "removed"));
+  rcl_reset_error();
+  const char * logger = rcl_node_get_logger_name(&node_);
   ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "still_alive"));
   EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_remove_sublogger(logger, "still_alive"));
   EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_fini());
@@ -277,12 +298,9 @@ TEST_P(TestRosoutCleanupError, global_cleanup_preserves_live_publisher_and_clean
 TEST_P(TestRosoutCleanupError, error_before_release_preserves_publisher)
 {
   for (bool global : {false, true}) {
-    {
-      auto mock = mocking_utils::patch_and_return("lib:rcl", rcl_publisher_fini, RCL_RET_ERROR);
-      EXPECT_EQ(RCL_RET_ERROR, global ? rcl_logging_rosout_fini() :
-        rcl_logging_rosout_fini_publisher_for_node(&node_));
-      rcl_reset_error();
-    }
+    // Cleanup for a single node rejects the node before it reaches the publisher.
+    EXPECT_EQ(global ? RCL_RET_NODE_INVALID : RCL_RET_ERROR, FinalizeWithInvalidNode(global));
+    rcl_reset_error();
     const char * logger = rcl_node_get_logger_name(&node_);
     ASSERT_EQ(RCL_RET_OK, rcl_logging_rosout_add_sublogger(logger, "still_alive"));
     EXPECT_EQ(RCL_RET_OK, rcl_logging_rosout_remove_sublogger(logger, "still_alive"));
