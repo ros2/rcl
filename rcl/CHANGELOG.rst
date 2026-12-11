@@ -2,6 +2,49 @@
 Changelog for package rcl
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Fix unaligned size_t load in get_type_hash_hashmap_key (`#1378 <https://github.com/ros2/rcl/issues/1378>`_)
+  rosidl_type_hash_t.value follows the version byte, so it is not
+  guaranteed to be aligned for a size_t load. UBSan reports a
+  misaligned load in get_type_hash_hashmap_key() during node/rosout
+  initialization. Copy the first sizeof(size_t) bytes into a properly
+  aligned local with memcpy instead of casting the byte array.
+  Fixes `#1367 <https://github.com/ros2/rcl/issues/1367>`_
+* Only mock imported functions in test_logging_rosout_cleanup_error (`#1375 <https://github.com/ros2/rcl/issues/1375>`_)
+  * Only mock imported functions in test_logging_rosout_cleanup_error
+  The test patched rcl_node_type_cache_unregister_type and
+  rcl_publisher_fini in rcl itself.  On Windows, Mimick can only patch
+  functions that a library imports, so creating those mocks aborted the
+  test on every RMW implementation.
+  Inject the failures without patching calls within rcl:
+  - Make the type-cache update fail through rcutils_hash_map_set.  A
+  second publisher of the Log type keeps the type registered, so that
+  releasing the rosout publisher updates the entry instead of removing
+  it.
+  - Count rmw_destroy_publisher calls instead of rcl_publisher_fini calls.
+  - Make rcl_publisher_fini fail before it releases anything by handing
+  it an invalid node.
+  Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+  * Look up the real functions in test_logging_rosout_cleanup_error
+  The mocks in this test call the function that they replace, through a
+  pointer to that function taken in the test executable.  In an
+  executable that is not position independent, such a pointer refers to
+  the PLT entry of the executable, which Mimick patches as well.  Calling
+  it from within the mock then recurses until the stack overflows, which
+  made the test crash on RHEL.
+  Look the functions up in the libraries that define them instead.
+  Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+  * Find the RMW library when rcl links against a single RMW
+  When rmw_implementation is built with
+  RMW_IMPLEMENTATION_DISABLE_RUNTIME_SELECTION, there is no
+  rmw_implementation library: rcl links against the RMW implementation
+  directly.  Look rmw_destroy_publisher up in that library in that case.
+  Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+  ---------
+  Co-authored-by: Claude Fable 5.2 <noreply@anthropic.com>
+* Contributors: Chris Lalancette, SIDDARTHA REDDY
+
 10.6.2 (2026-12-04)
 -------------------
 * Invalidate released rosout publishers after finalization errors (`#1373 <https://github.com/ros2/rcl/issues/1373>`_)
