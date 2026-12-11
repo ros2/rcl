@@ -395,3 +395,72 @@ TEST_F(TestGetTypeDescSrvFixture, test_service_invalid_hash) {
 
   type_description_interfaces__srv__GetTypeDescription_Response__fini(&client_response);
 }
+
+/* Handled request failures must not leak rcutils error state, and a
+ * non-empty type_name that disagrees with type_hash must be rejected. */
+TEST_F(TestGetTypeDescSrvFixture, test_handle_request_error_state_and_type_name) {
+  const rosidl_service_type_support_t * ts = ROSIDL_GET_SRV_TYPE_SUPPORT(
+    type_description_interfaces, srv, GetTypeDescription);
+
+  auto service = rcl_get_zero_initialized_service();
+  EXPECT_EQ(RCL_RET_OK, rcl_node_type_description_service_init(&service, this->node_ptr));
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    EXPECT_EQ(RCL_RET_OK, rcl_service_fini(&service, this->node_ptr)) <<
+      rcl_get_error_string().str;
+  });
+
+  const rosidl_type_hash_t * type_hash = ts->get_type_hash_func(ts);
+  rcutils_allocator_t allocator = rcutils_get_default_allocator();
+  char * type_hash_str;
+  EXPECT_EQ(RCUTILS_RET_OK, rosidl_stringify_type_hash(type_hash, allocator, &type_hash_str));
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    allocator.deallocate(type_hash_str, allocator.state);
+  });
+
+  auto handle_request =
+    [this](
+    const char * hash, const char * type_name,
+    type_description_interfaces__srv__GetTypeDescription_Response * response) {
+      type_description_interfaces__srv__GetTypeDescription_Request request;
+      type_description_interfaces__srv__GetTypeDescription_Request__init(&request);
+      rosidl_runtime_c__String__assign(&request.type_hash, hash);
+      rosidl_runtime_c__String__assign(&request.type_name, type_name);
+      request.include_type_sources = false;
+      rmw_request_id_t header;
+      rcl_reset_error();
+      rcl_node_type_description_service_handle_request(
+        this->node_ptr, &header, &request, response);
+      type_description_interfaces__srv__GetTypeDescription_Request__fini(&request);
+    };
+
+  // Invalid hash: failure is reported in the response only.
+  {
+    type_description_interfaces__srv__GetTypeDescription_Response response;
+    handle_request("foo", GET_TYPE_DESCRIPTION_SRV_TYPE_NAME, &response);
+    EXPECT_EQ(response.successful, false);
+    EXPECT_GT(strlen(response.failure_reason.data), 0);
+    EXPECT_FALSE(rcl_error_is_set());
+    type_description_interfaces__srv__GetTypeDescription_Response__fini(&response);
+  }
+
+  // Valid hash but mismatched type_name.
+  {
+    type_description_interfaces__srv__GetTypeDescription_Response response;
+    handle_request(type_hash_str, "some_package/srv/SomeOtherType", &response);
+    EXPECT_EQ(response.successful, false);
+    EXPECT_GT(strlen(response.failure_reason.data), 0);
+    EXPECT_FALSE(rcl_error_is_set());
+    type_description_interfaces__srv__GetTypeDescription_Response__fini(&response);
+  }
+
+  // Valid hash with matching and with empty type_name both succeed.
+  for (const char * type_name : {GET_TYPE_DESCRIPTION_SRV_TYPE_NAME, ""}) {
+    type_description_interfaces__srv__GetTypeDescription_Response response;
+    handle_request(type_hash_str, type_name, &response);
+    EXPECT_EQ(response.successful, true);
+    EXPECT_FALSE(rcl_error_is_set());
+    type_description_interfaces__srv__GetTypeDescription_Response__fini(&response);
+  }
+}

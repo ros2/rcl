@@ -553,6 +553,9 @@ void rcl_node_type_description_service_handle_request(
     rosidl_runtime_c__String__assign(
       &response->failure_reason,
       "Failed to parse type hash");
+    // The failure is reported in the response, so do not leave the
+    // thread-local error state set for the next call on this thread.
+    rcl_reset_error();
     return;
   }
 
@@ -562,7 +565,21 @@ void rcl_node_type_description_service_handle_request(
     rosidl_runtime_c__String__assign(
       &response->failure_reason,
       "Type not currently in use by this node");
+    rcl_reset_error();
     return;
+  }
+
+  if (request->type_name.size > 0) {
+    const char * registered_type_name =
+      type_info.type_description->type_description.type_name.data;
+    if (NULL == request->type_name.data || NULL == registered_type_name ||
+      0 != strcmp(request->type_name.data, registered_type_name))
+    {
+      rosidl_runtime_c__String__assign(
+        &response->failure_reason,
+        "Requested type_name does not match type_hash");
+      return;
+    }
   }
 
   if (!type_description_interfaces__msg__TypeDescription__copy(
