@@ -33,9 +33,13 @@ typedef struct rcl_type_info_with_registration_count_t
 
 static size_t get_type_hash_hashmap_key(const void * key)
 {
-  // Reinterpret-cast the first sizeof(size_t) bytes of the hash value
+  // Copy the first sizeof(size_t) bytes of the hash value. The value array
+  // is not guaranteed to be aligned for a size_t load (it follows the
+  // version byte in rosidl_type_hash_t), so use memcpy instead of a cast.
   const rosidl_type_hash_t * type_hash = key;
-  return *(size_t *)type_hash->value;
+  size_t hash_key;
+  memcpy(&hash_key, type_hash->value, sizeof(hash_key));
+  return hash_key;
 }
 
 static int cmp_type_hash(const void * val1, const void * val2)
