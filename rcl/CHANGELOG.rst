@@ -2,8 +2,8 @@
 Changelog for package rcl
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+10.6.3 (2026-12-11)
+-------------------
 * Fix unaligned size_t load in get_type_hash_hashmap_key (`#1378 <https://github.com/ros2/rcl/issues/1378>`_)
   rosidl_type_hash_t.value follows the version byte, so it is not
   guaranteed to be aligned for a size_t load. UBSan reports a
