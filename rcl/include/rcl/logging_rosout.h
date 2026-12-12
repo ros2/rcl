@@ -84,7 +84,8 @@ rcl_logging_rosout_fini(void);
  * Calling this for an rcl_node_t will create a new publisher on that node that will be
  * used by the logging system to publish all log messages from that Node's logger.
  *
- * If a publisher already exists for this node then a new publisher will NOT be created.
+ * Nodes with the same logger name share the publisher created for the first node.
+ * That node remains the owner; a new publisher will NOT be created for a duplicate.
  *
  * It is expected that after creating a rosout publisher with this function
  * rcl_logging_destroy_rosout_publisher_for_node() will be called for the node to cleanup
@@ -116,6 +117,10 @@ rcl_logging_rosout_init_publisher_for_node(
  * Calling this for an rcl_node_t will destroy the rosout publisher on that node and remove it from
  * the logging system so that no more Log messages are published to this function.
  *
+ * Calling this for a non-owning node leaves the shared publisher registered. Calling it
+ * for the owner stops rosout publication for all nodes sharing that logger name, even
+ * if other nodes remain alive. Ownership is not transferred to a remaining node.
+ * Any remaining subordinate loggers using that publisher are also removed.
  *
  * <hr>
  * Attribute          | Adherence

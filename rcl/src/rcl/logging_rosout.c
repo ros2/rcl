@@ -100,6 +100,9 @@ rcl_ret_t rcl_logging_rosout_init(const rcl_allocator_t * allocator)
 }
 
 static rcl_ret_t
+_rcl_logging_rosout_clear_sublogger_map_item(void * value);
+
+static rcl_ret_t
 _rcl_logging_rosout_remove_logger_map(rcl_node_t * node)
 {
   RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
@@ -113,6 +116,15 @@ _rcl_logging_rosout_remove_logger_map(rcl_node_t * node)
   while (RCL_RET_OK == status && RCUTILS_RET_OK == hashmap_ret) {
     if (entry.node == node) {
       status = rcl_convert_rcutils_ret_to_rcl_ret(rcutils_hash_map_unset(&__logger_map, &key));
+      if (RCL_RET_OK == status && rcutils_hash_map_key_exists(&__sublogger_map, &key)) {
+        rosout_sublogger_entry_t sublogger_entry;
+        status = rcl_convert_rcutils_ret_to_rcl_ret(
+          rcutils_hash_map_get(&__sublogger_map, &key, &sublogger_entry));
+        if (RCL_RET_OK == status) {
+          // The logger map must release this key before its backing name is freed.
+          status = _rcl_logging_rosout_clear_sublogger_map_item(&sublogger_entry);
+        }
+      }
       previous_key = NULL;
     } else {
       previous_key = key;
@@ -122,7 +134,10 @@ _rcl_logging_rosout_remove_logger_map(rcl_node_t * node)
         &__logger_map, previous_key ? &previous_key : NULL, &key, &entry);
     }
   }
-  return RCL_RET_OK;
+  if (RCL_RET_OK == status && RCUTILS_RET_HASH_MAP_NO_MORE_ENTRIES != hashmap_ret) {
+    status = rcl_convert_rcutils_ret_to_rcl_ret(hashmap_ret);
+  }
+  return status;
 }
 
 static rcl_ret_t
@@ -277,9 +292,9 @@ rcl_ret_t rcl_logging_rosout_init_publisher_for_node(rcl_node_t * node)
       "rcl.logging_rosout",
       "Publisher already registered for node name: '%s'. If this is due to multiple nodes "
       "with the same name then all logs for the logger named '%s' will go out over "
-      "the existing publisher. As soon as any node with that name is destructed "
-      "it will unregister the publisher, preventing any further logs for that name from "
-      "being published on the rosout topic.",
+      "the existing publisher. When the node that created the publisher is destroyed, "
+      "it will unregister the publisher, preventing further logs for that name from "
+      "being published on the rosout topic, even if other nodes with that name remain alive.",
       node_name,
       logger_name);
     return RCL_RET_OK;
@@ -340,12 +355,9 @@ rcl_ret_t rcl_logging_rosout_fini_publisher_for_node(rcl_node_t * node)
   // fini the publisher and remove the entry from the map
   status = rcl_convert_rcutils_ret_to_rcl_ret(
     rcutils_hash_map_get(&__logger_map, &logger_name, &entry));
+  // Duplicate nodes share the publisher; keep its entry until the owner finalizes it.
   if (RCL_RET_OK == status && node == entry.node) {
     return _rcl_logging_rosout_clear_logger_map_item(&entry);
-  }
-  if (RCL_RET_OK == status) {
-    // delete all entries using this node
-    status = rcl_convert_rcutils_ret_to_rcl_ret(_rcl_logging_rosout_remove_logger_map(entry.node));
   }
 
   return status;
