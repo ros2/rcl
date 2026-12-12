@@ -624,13 +624,32 @@ TEST_F(TestEventFixture, test_pubsub_liveliness_kill_pub)
   // test subscription liveliness changed status
   EXPECT_TRUE(subscription_persist_ready);
   if (subscription_persist_ready) {
+    // The subscription first gets an event for the publisher becoming alive, and it may not
+    // have noticed yet that the publisher lost its liveliness. Hence keep taking the status
+    // until it reports the publisher as not alive, and add up the changes, since taking the
+    // status resets them.
     rmw_liveliness_changed_status_t liveliness_status;
-    ret = rcl_take_event(&subscription_event, &liveliness_status);
-    EXPECT_EQ(ret, RCL_RET_OK) << rcl_get_error_string().str;
+    int32_t alive_count_change = 0;
+    int32_t not_alive_count_change = 0;
+    const auto deadline = std::chrono::steady_clock::now() + MAX_WAIT_PER_TESTCASE;
+    do {
+      ret = rcl_take_event(&subscription_event, &liveliness_status);
+      ASSERT_EQ(ret, RCL_RET_OK) << rcl_get_error_string().str;
+      alive_count_change += liveliness_status.alive_count_change;
+      not_alive_count_change += liveliness_status.not_alive_count_change;
+      if (liveliness_status.not_alive_count > 0) {
+        break;
+      }
+      // Returns when the status changes, or after a second.
+      bool msg_ready, subscription_event_ready, publisher_event_ready;
+      wait_res = wait_for_msgs_and_events(
+        context_ptr, nullptr, &subscription_event, nullptr,
+        &msg_ready, &subscription_event_ready, &publisher_event_ready);
+    } while (std::chrono::steady_clock::now() < deadline);
     EXPECT_EQ(liveliness_status.alive_count, 0);
-    EXPECT_EQ(liveliness_status.alive_count_change, 0);
+    EXPECT_EQ(alive_count_change, 0);
     EXPECT_EQ(liveliness_status.not_alive_count, 1);
-    EXPECT_EQ(liveliness_status.not_alive_count_change, 1);
+    EXPECT_EQ(not_alive_count_change, 1);
   }
 
   // test that the killed publisher has no active events
