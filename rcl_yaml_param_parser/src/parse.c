@@ -179,6 +179,13 @@ _get_binary_array(
   void ** ret_val,
   const rcutils_allocator_t allocator);
 
+static bool
+_is_null_scalar(const char * const value)
+{
+  return 0 == strcmp(value, "null") || 0 == strcmp(value, "Null") ||
+         0 == strcmp(value, "NULL") || 0 == strcmp(value, "~");
+}
+
 ///
 /// Determine the type of the value and return the converted value
 /// NOTE: Only canonical forms supported as of now
@@ -323,6 +330,26 @@ rcutils_ret_t parse_value(
         "Unsupport tag \"%s\" at line %d", tag, line_num);
       return RCUTILS_RET_ERROR;
     }
+  }
+
+  // A plain null ("null", "Null", "NULL" or "~") says the parameter has no value. Leave it out,
+  // as if the line was not there, rather than reading it as the string "null".
+  if (!is_seq && NULL == tag && YAML_PLAIN_SCALAR_STYLE == style && _is_null_scalar(value)) {
+    rcl_node_params_t * node_params = &(params_st->params[node_idx]);
+    const bool no_value =
+      NULL == param_value->bool_value && NULL == param_value->integer_value &&
+      NULL == param_value->double_value && NULL == param_value->string_value &&
+      NULL == param_value->byte_array_value && NULL == param_value->bool_array_value &&
+      NULL == param_value->integer_array_value && NULL == param_value->double_array_value &&
+      NULL == param_value->string_array_value;
+    // Drop the name that was just added for this key. One that already has a value from an
+    // earlier line keeps it.
+    if (no_value && parameter_idx + 1U == node_params->num_params) {
+      allocator.deallocate(node_params->parameter_names[parameter_idx], allocator.state);
+      node_params->parameter_names[parameter_idx] = NULL;
+      node_params->num_params--;
+    }
+    return RCUTILS_RET_OK;
   }
 
   data_types_t val_type;
