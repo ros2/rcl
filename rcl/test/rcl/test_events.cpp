@@ -690,6 +690,7 @@ TEST_P(TestEventFixture, test_pubsub_incompatible_qos)
   OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
   {
     tear_down_publisher_subscription_events();
+    tear_down_publisher_subscription();
   });
 
   WaitConditionPredicate events_ready = [](

@@ -49,11 +49,10 @@ failing_realloc(void * pointer, size_t size, void * state)
 }
 
 void
-failing_free(void * pointer, void * state)
+failing_free(void * pointer, void * /* state */)
 {
-  if (((__failing_allocator_state *)state)->is_failing) {
-    return;
-  }
+  // Everything this allocator hands out comes from the default allocator, and freeing it cannot
+  // fail, so always release it. Skipping the free while "failing" leaks that memory.
   rcutils_get_default_allocator().deallocate(pointer, rcutils_get_default_allocator().state);
 }
 
