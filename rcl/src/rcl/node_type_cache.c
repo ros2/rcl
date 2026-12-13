@@ -17,6 +17,12 @@
 #include <stddef.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include "rcl/type_description_conversions.h"
 
 #include "rcl/error_handling.h"
@@ -28,6 +34,47 @@
 
 #include "./context_impl.h"
 #include "./node_impl.h"
+
+// Entities of one node may be created and destroyed from different threads (for
+// example, an executor thread destroying a client while another thread creates one),
+// so every access to the node's type cache is serialized by this lock.
+struct rcl_node_type_cache_lock_s
+{
+  // Copy of the allocator used for this struct, so fini does not need the context.
+  rcl_allocator_t allocator;
+#ifdef _WIN32
+  SRWLOCK lock;
+#else
+  pthread_mutex_t lock;
+#endif
+};
+
+static void lock_type_cache(const rcl_node_t * node)
+{
+  rcl_node_type_cache_lock_t * cache_lock = node->impl->registered_types_lock;
+  if (NULL == cache_lock) {
+    // Type cache not initialized; the hash map functions report the error.
+    return;
+  }
+#ifdef _WIN32
+  AcquireSRWLockExclusive(&cache_lock->lock);
+#else
+  (void)pthread_mutex_lock(&cache_lock->lock);
+#endif
+}
+
+static void unlock_type_cache(const rcl_node_t * node)
+{
+  rcl_node_type_cache_lock_t * cache_lock = node->impl->registered_types_lock;
+  if (NULL == cache_lock) {
+    return;
+  }
+#ifdef _WIN32
+  ReleaseSRWLockExclusive(&cache_lock->lock);
+#else
+  (void)pthread_mutex_unlock(&cache_lock->lock);
+#endif
+}
 
 typedef struct rcl_type_info_with_registration_count_t
 {
@@ -63,18 +110,41 @@ rcl_ret_t rcl_node_type_cache_init(rcl_node_t * node)
     return RCL_RET_OK;
   }
 
+  rcl_allocator_t * allocator = &node->context->impl->allocator;
+  rcl_node_type_cache_lock_t * cache_lock = allocator->allocate(
+    sizeof(rcl_node_type_cache_lock_t), allocator->state);
+  if (NULL == cache_lock) {
+    RCL_SET_ERROR_MSG("Failed to allocate type cache lock");
+    return RCL_RET_BAD_ALLOC;
+  }
+  cache_lock->allocator = *allocator;
+#ifdef _WIN32
+  InitializeSRWLock(&cache_lock->lock);
+#else
+  if (0 != pthread_mutex_init(&cache_lock->lock, NULL)) {
+    allocator->deallocate(cache_lock, allocator->state);
+    RCL_SET_ERROR_MSG("Failed to initialize type cache lock");
+    return RCL_RET_ERROR;
+  }
+#endif
+
   rcutils_ret_t ret = rcutils_hash_map_init(
     &node->impl->registered_types_by_type_hash, 2, sizeof(rosidl_type_hash_t),
     sizeof(rcl_type_info_with_registration_count_t),
     get_type_hash_hashmap_key, cmp_type_hash,
-    &node->context->impl->allocator);
+    allocator);
 
   if (RCUTILS_RET_OK != ret) {
+#ifndef _WIN32
+    (void)pthread_mutex_destroy(&cache_lock->lock);
+#endif
+    allocator->deallocate(cache_lock, allocator->state);
     rcl_reset_error();
     RCL_SET_ERROR_MSG("Failed to initialize type cache hash map");
     return RCL_RET_ERROR;
   }
 
+  node->impl->registered_types_lock = cache_lock;
   return RCL_RET_OK;
 }
 
@@ -118,19 +188,25 @@ rcl_ret_t rcl_node_type_cache_fini(rcl_node_t * node)
   rcutils_ret_t rcutils_ret =
     rcutils_hash_map_fini(&node->impl->registered_types_by_type_hash);
 
+  rcl_node_type_cache_lock_t * cache_lock = node->impl->registered_types_lock;
+  if (NULL != cache_lock) {
+#ifndef _WIN32
+    (void)pthread_mutex_destroy(&cache_lock->lock);
+#endif
+    rcl_allocator_t allocator = cache_lock->allocator;
+    allocator.deallocate(cache_lock, allocator.state);
+    node->impl->registered_types_lock = NULL;
+  }
+
   return RCUTILS_RET_OK == rcutils_ret ? RCL_RET_OK : RCL_RET_ERROR;
 }
 
-rcl_ret_t rcl_node_type_cache_get_type_info(
+// Must be called with the type cache lock held.
+static rcl_ret_t get_type_info_unlocked(
   const rcl_node_t * node,
   const rosidl_type_hash_t * type_hash,
   rcl_type_info_t * type_info)
 {
-  RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
-  RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
-  RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
-  RCL_CHECK_ARGUMENT_FOR_NULL(type_info, RCL_RET_INVALID_ARGUMENT);
-
   rcl_type_info_with_registration_count_t type_info_with_registrations;
 
   rcutils_ret_t ret =
@@ -147,17 +223,58 @@ rcl_ret_t rcl_node_type_cache_get_type_info(
   return RCL_RET_ERROR;
 }
 
-rcl_ret_t rcl_node_type_cache_register_type(
-  const rcl_node_t * node, const rosidl_type_hash_t * type_hash,
-  const rosidl_runtime_c__type_description__TypeDescription * type_description,
-  const rosidl_runtime_c__type_description__TypeSource__Sequence * type_description_sources)
+rcl_ret_t rcl_node_type_cache_get_type_info(
+  const rcl_node_t * node,
+  const rosidl_type_hash_t * type_hash,
+  rcl_type_info_t * type_info)
+{
+  RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_info, RCL_RET_INVALID_ARGUMENT);
+
+  lock_type_cache(node);
+  rcl_ret_t ret = get_type_info_unlocked(node, type_hash, type_info);
+  unlock_type_cache(node);
+  return ret;
+}
+
+rcl_ret_t rcl_node_type_cache_copy_type_info(
+  const rcl_node_t * node,
+  const rosidl_type_hash_t * type_hash,
+  type_description_interfaces__msg__TypeDescription * type_description,
+  type_description_interfaces__msg__TypeSource__Sequence * type_sources)
 {
   RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
   RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
   RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
   RCL_CHECK_ARGUMENT_FOR_NULL(type_description, RCL_RET_INVALID_ARGUMENT);
-  RCL_CHECK_ARGUMENT_FOR_NULL(type_description_sources, RCL_RET_INVALID_ARGUMENT);
 
+  rcl_type_info_t type_info;
+  // Hold the lock while copying, since unregistering the type frees the cached data.
+  lock_type_cache(node);
+  rcl_ret_t ret = get_type_info_unlocked(node, type_hash, &type_info);
+  if (RCL_RET_OK == ret) {
+    if (!type_description_interfaces__msg__TypeDescription__copy(
+        type_info.type_description, type_description) ||
+      (NULL != type_sources &&
+      !type_description_interfaces__msg__TypeSource__Sequence__copy(
+        type_info.type_sources, type_sources)))
+    {
+      RCL_SET_ERROR_MSG("Failed to copy type information");
+      ret = RCL_RET_BAD_ALLOC;
+    }
+  }
+  unlock_type_cache(node);
+  return ret;
+}
+
+// Must be called with the type cache lock held.
+static rcl_ret_t register_type_unlocked(
+  const rcl_node_t * node, const rosidl_type_hash_t * type_hash,
+  const rosidl_runtime_c__type_description__TypeDescription * type_description,
+  const rosidl_runtime_c__type_description__TypeSource__Sequence * type_description_sources)
+{
   rcl_type_info_with_registration_count_t type_info_with_registrations;
 
   const rcutils_ret_t rcutils_ret = rcutils_hash_map_get(
@@ -212,15 +329,30 @@ rcl_ret_t rcl_node_type_cache_register_type(
   return RCL_RET_OK;
 }
 
-rcl_ret_t rcl_node_type_cache_unregister_type(
+rcl_ret_t rcl_node_type_cache_register_type(
+  const rcl_node_t * node, const rosidl_type_hash_t * type_hash,
+  const rosidl_runtime_c__type_description__TypeDescription * type_description,
+  const rosidl_runtime_c__type_description__TypeSource__Sequence * type_description_sources)
+{
+  RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_description, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_description_sources, RCL_RET_INVALID_ARGUMENT);
+
+  lock_type_cache(node);
+  rcl_ret_t ret = register_type_unlocked(
+    node, type_hash, type_description, type_description_sources);
+  unlock_type_cache(node);
+  return ret;
+}
+
+// Must be called with the type cache lock held.
+static rcl_ret_t unregister_type_unlocked(
   const rcl_node_t * node,
   const rosidl_type_hash_t * type_hash)
 {
   rcl_type_info_with_registration_count_t type_info;
-
-  RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
-  RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
-  RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
 
   if (RCUTILS_RET_OK !=
     rcutils_hash_map_get(
@@ -257,4 +389,18 @@ rcl_ret_t rcl_node_type_cache_unregister_type(
   }
 
   return RCL_RET_OK;
+}
+
+rcl_ret_t rcl_node_type_cache_unregister_type(
+  const rcl_node_t * node,
+  const rosidl_type_hash_t * type_hash)
+{
+  RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
+
+  lock_type_cache(node);
+  rcl_ret_t ret = unregister_type_unlocked(node, type_hash);
+  unlock_type_cache(node);
+  return ret;
 }
