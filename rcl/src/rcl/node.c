@@ -528,7 +528,6 @@ void rcl_node_type_description_service_handle_request(
   const type_description_interfaces__srv__GetTypeDescription_Request * request,
   type_description_interfaces__srv__GetTypeDescription_Response * response)
 {
-  rcl_type_info_t type_info;
   RCL_CHECK_FOR_NULL_WITH_MSG(node, "invalid node handle", return;);
   RCL_CHECK_FOR_NULL_WITH_MSG(node->impl, "invalid node", return;);
   RCL_CHECK_FOR_NULL_WITH_MSG(request_header, "invalid request header", return;);
@@ -556,33 +555,21 @@ void rcl_node_type_description_service_handle_request(
     return;
   }
 
-  if (RCUTILS_RET_OK !=
-    rcl_node_type_cache_get_type_info(node, &type_hash, &type_info))
-  {
+  // Copy under the type cache lock, since another thread may unregister the type.
+  rcl_ret_t ret = rcl_node_type_cache_copy_type_info(
+    node, &type_hash, &response->type_description,
+    request->include_type_sources ? &response->type_sources : NULL);
+  if (RCL_RET_BAD_ALLOC == ret) {
+    rcl_reset_error();
+    rosidl_runtime_c__String__assign(
+      &response->failure_reason,
+      "Failed to populate type information to response.");
+    return;
+  } else if (RCL_RET_OK != ret) {
     rosidl_runtime_c__String__assign(
       &response->failure_reason,
       "Type not currently in use by this node");
     return;
-  }
-
-  if (!type_description_interfaces__msg__TypeDescription__copy(
-      type_info.type_description, &response->type_description))
-  {
-    rosidl_runtime_c__String__assign(
-      &response->failure_reason,
-      "Failed to populate TypeDescription to response.");
-    return;
-  }
-
-  if (request->include_type_sources) {
-    if (!type_description_interfaces__msg__TypeSource__Sequence__copy(
-        type_info.type_sources, &response->type_sources))
-    {
-      rosidl_runtime_c__String__assign(
-        &response->failure_reason,
-        "Failed to populate TypeSource_Sequence to response.");
-      return;
-    }
   }
 
   response->successful = true;

@@ -14,16 +14,27 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+#include <vector>
+
 #include "rcl/node_type_cache.h"
 #include "rcl/rcl.h"
 #include "rmw/rmw.h"
 
+#include "test_msgs/msg/arrays.h"
 #include "test_msgs/msg/basic_types.h"
+#include "test_msgs/msg/bounded_sequences.h"
+#include "test_msgs/msg/nested.h"
+#include "test_msgs/msg/strings.h"
+#include "type_description_interfaces/srv/get_type_description.h"
 
 #include "osrf_testing_tools_cpp/scope_exit.hpp"
 #include "rcl/error_handling.h"
 #include "rcl/node.h"
 #include "rcutils/env.h"
+#include "rosidl_runtime_c/string_functions.h"
+#include "rosidl_runtime_c/type_hash.h"
 
 class TestNodeTypeCacheFixture : public ::testing::Test
 {
@@ -169,4 +180,101 @@ TEST_F(TestNodeTypeCacheFixture, test_invalid_unregistration) {
     RCL_RET_ERROR,
     rcl_node_type_cache_unregister_type(this->node_ptr, ts->get_type_hash_func(ts)));
   rcl_reset_error();
+}
+
+TEST_F(TestNodeTypeCacheFixture, test_concurrent_register_unregister) {
+  // Entities of the same node can be created and destroyed from different threads,
+  // e.g. a client created on one thread while an executor thread destroys another one.
+  // All of them share the node's type cache, so the cache must stay consistent.
+  const rosidl_message_type_support_t * shared_ts =
+    ROSIDL_GET_MSG_TYPE_SUPPORT(test_msgs, msg, BasicTypes);
+  const rosidl_type_hash_t * shared_hash = shared_ts->get_type_hash_func(shared_ts);
+  const std::vector<const rosidl_message_type_support_t *> own_ts = {
+    ROSIDL_GET_MSG_TYPE_SUPPORT(test_msgs, msg, Arrays),
+    ROSIDL_GET_MSG_TYPE_SUPPORT(test_msgs, msg, BoundedSequences),
+    ROSIDL_GET_MSG_TYPE_SUPPORT(test_msgs, msg, Nested),
+    ROSIDL_GET_MSG_TYPE_SUPPORT(test_msgs, msg, Strings),
+  };
+  constexpr size_t kIterations = 2000;
+  std::atomic<bool> start{false};
+  std::atomic<bool> done{false};
+  std::atomic<size_t> failures{0};
+
+  auto check = [&failures](rcl_ret_t ret) {
+      if (RCL_RET_OK != ret) {
+        ++failures;
+        rcl_reset_error();
+      }
+    };
+  auto register_type = [this](const rosidl_message_type_support_t * ts) {
+      return rcl_node_type_cache_register_type(
+        this->node_ptr, ts->get_type_hash_func(ts),
+        ts->get_type_description_func(ts), ts->get_type_description_sources_func(ts));
+    };
+
+  std::vector<std::thread> threads;
+  for (const rosidl_message_type_support_t * ts : own_ts) {
+    threads.emplace_back(
+      [&, ts]() {
+        while (!start) {
+          std::this_thread::yield();
+        }
+        for (size_t i = 0; i < kIterations; ++i) {
+          check(register_type(shared_ts));
+          check(register_type(ts));
+          check(rcl_node_type_cache_unregister_type(this->node_ptr, ts->get_type_hash_func(ts)));
+          check(rcl_node_type_cache_unregister_type(this->node_ptr, shared_hash));
+        }
+      });
+  }
+
+  // Serve ~/get_type_description requests for the shared type at the same time.
+  rcl_allocator_t allocator = rcl_get_default_allocator();
+  char * type_hash_str = nullptr;
+  ASSERT_EQ(
+    RCUTILS_RET_OK,
+    rosidl_stringify_type_hash(shared_hash, allocator, &type_hash_str));
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    allocator.deallocate(type_hash_str, allocator.state);
+  });
+  threads.emplace_back(
+    [&]() {
+      type_description_interfaces__srv__GetTypeDescription_Request request;
+      ASSERT_TRUE(type_description_interfaces__srv__GetTypeDescription_Request__init(&request));
+      ASSERT_TRUE(rosidl_runtime_c__String__assign(&request.type_hash, type_hash_str));
+      request.include_type_sources = true;
+      rmw_request_id_t request_header{};
+      while (!start) {
+        std::this_thread::yield();
+      }
+      while (!done) {
+        type_description_interfaces__srv__GetTypeDescription_Response response;
+        rcl_node_type_description_service_handle_request(
+          this->node_ptr, &request_header, &request, &response);
+        type_description_interfaces__srv__GetTypeDescription_Response__fini(&response);
+      }
+      type_description_interfaces__srv__GetTypeDescription_Request__fini(&request);
+    });
+
+  start = true;
+  for (size_t i = 0; i < own_ts.size(); ++i) {
+    threads[i].join();
+  }
+  done = true;
+  threads.back().join();
+
+  EXPECT_EQ(0u, failures.load());
+  // Every registration was undone, so no type may be left in the cache.
+  rcl_type_info_t type_info;
+  EXPECT_EQ(
+    RCL_RET_ERROR, rcl_node_type_cache_get_type_info(
+      this->node_ptr, shared_hash, &type_info));
+  rcl_reset_error();
+  for (const rosidl_message_type_support_t * ts : own_ts) {
+    EXPECT_EQ(
+      RCL_RET_ERROR, rcl_node_type_cache_get_type_info(
+        this->node_ptr, ts->get_type_hash_func(ts), &type_info));
+    rcl_reset_error();
+  }
 }
