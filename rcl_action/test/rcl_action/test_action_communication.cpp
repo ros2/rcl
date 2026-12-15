@@ -1192,7 +1192,11 @@ TEST_F(TestActionCommunication, test_valid_feedback_comm_maybe_fail)
     // Take feedback with valid arguments
     ret = rcl_action_take_feedback(&this->action_client, &incoming_feedback);
     if (RCL_RET_OK != ret) {
-      EXPECT_TRUE(rcl_error_is_set());
+      // All non-OK retcodes should set an error string, except RCL_RET_ACTION_CLIENT_TAKE_FAILED
+      // (e.g. the message could not be deserialized).
+      if (RCL_RET_ACTION_CLIENT_TAKE_FAILED != ret) {
+        EXPECT_TRUE(rcl_error_is_set());
+      }
       rcl_reset_error();
       continue;
     }
