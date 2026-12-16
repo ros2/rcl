@@ -15,9 +15,16 @@
 #ifndef RCL__NODE_IMPL_H_
 #define RCL__NODE_IMPL_H_
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include "rcl/guard_condition.h"
 #include "rcl/node_options.h"
 #include "rcl/node.h"
+#include "rcl/node_type_cache.h"
 #include "rcl/service.h"
 #include "rcutils/types/hash_map.h"
 #include "rmw/types.h"
@@ -30,6 +37,33 @@ struct rcl_node_impl_s
   const char * logger_name;
   const char * fq_name;
   rcutils_hash_map_t registered_types_by_type_hash;
+#ifdef _WIN32
+  SRWLOCK type_cache_mutex;
+#else
+  pthread_mutex_t type_cache_mutex;
+#endif
 };
+
+static inline void rcl_type_cache_lock(const rcl_node_t * node)
+{
+#ifdef _WIN32
+  AcquireSRWLockExclusive(&node->impl->type_cache_mutex);
+#else
+  pthread_mutex_lock(&node->impl->type_cache_mutex);
+#endif
+}
+
+static inline void rcl_type_cache_unlock(const rcl_node_t * node)
+{
+#ifdef _WIN32
+  ReleaseSRWLockExclusive(&node->impl->type_cache_mutex);
+#else
+  pthread_mutex_unlock(&node->impl->type_cache_mutex);
+#endif
+}
+
+// Caller holds the node's cache lock until it has finished using the borrowed pointers.
+rcl_ret_t rcl_node_type_cache_get_type_info_locked(
+  const rcl_node_t * node, const rosidl_type_hash_t * type_hash, rcl_type_info_t * type_info);
 
 #endif  // RCL__NODE_IMPL_H_

@@ -63,6 +63,15 @@ rcl_ret_t rcl_node_type_cache_init(rcl_node_t * node)
     return RCL_RET_OK;
   }
 
+#ifdef _WIN32
+  InitializeSRWLock(&node->impl->type_cache_mutex);
+#else
+  if (pthread_mutex_init(&node->impl->type_cache_mutex, NULL) != 0) {
+    RCL_SET_ERROR_MSG("Failed to initialize type cache mutex");
+    return RCL_RET_ERROR;
+  }
+#endif
+
   rcutils_ret_t ret = rcutils_hash_map_init(
     &node->impl->registered_types_by_type_hash, 2, sizeof(rosidl_type_hash_t),
     sizeof(rcl_type_info_with_registration_count_t),
@@ -70,6 +79,9 @@ rcl_ret_t rcl_node_type_cache_init(rcl_node_t * node)
     &node->context->impl->allocator);
 
   if (RCUTILS_RET_OK != ret) {
+#ifndef _WIN32
+    pthread_mutex_destroy(&node->impl->type_cache_mutex);
+#endif
     rcl_reset_error();
     RCL_SET_ERROR_MSG("Failed to initialize type cache hash map");
     return RCL_RET_ERROR;
@@ -118,19 +130,17 @@ rcl_ret_t rcl_node_type_cache_fini(rcl_node_t * node)
   rcutils_ret_t rcutils_ret =
     rcutils_hash_map_fini(&node->impl->registered_types_by_type_hash);
 
+#ifndef _WIN32
+  pthread_mutex_destroy(&node->impl->type_cache_mutex);
+#endif
   return RCUTILS_RET_OK == rcutils_ret ? RCL_RET_OK : RCL_RET_ERROR;
 }
 
-rcl_ret_t rcl_node_type_cache_get_type_info(
+rcl_ret_t rcl_node_type_cache_get_type_info_locked(
   const rcl_node_t * node,
   const rosidl_type_hash_t * type_hash,
   rcl_type_info_t * type_info)
 {
-  RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
-  RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
-  RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
-  RCL_CHECK_ARGUMENT_FOR_NULL(type_info, RCL_RET_INVALID_ARGUMENT);
-
   rcl_type_info_with_registration_count_t type_info_with_registrations;
 
   rcutils_ret_t ret =
@@ -147,17 +157,27 @@ rcl_ret_t rcl_node_type_cache_get_type_info(
   return RCL_RET_ERROR;
 }
 
-rcl_ret_t rcl_node_type_cache_register_type(
-  const rcl_node_t * node, const rosidl_type_hash_t * type_hash,
-  const rosidl_runtime_c__type_description__TypeDescription * type_description,
-  const rosidl_runtime_c__type_description__TypeSource__Sequence * type_description_sources)
+rcl_ret_t rcl_node_type_cache_get_type_info(
+  const rcl_node_t * node,
+  const rosidl_type_hash_t * type_hash,
+  rcl_type_info_t * type_info)
 {
   RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
   RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
   RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
-  RCL_CHECK_ARGUMENT_FOR_NULL(type_description, RCL_RET_INVALID_ARGUMENT);
-  RCL_CHECK_ARGUMENT_FOR_NULL(type_description_sources, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_info, RCL_RET_INVALID_ARGUMENT);
 
+  rcl_type_cache_lock(node);
+  rcl_ret_t ret = rcl_node_type_cache_get_type_info_locked(node, type_hash, type_info);
+  rcl_type_cache_unlock(node);
+  return ret;
+}
+
+static rcl_ret_t register_type_locked(
+  const rcl_node_t * node, const rosidl_type_hash_t * type_hash,
+  const rosidl_runtime_c__type_description__TypeDescription * type_description,
+  const rosidl_runtime_c__type_description__TypeSource__Sequence * type_description_sources)
+{
   rcl_type_info_with_registration_count_t type_info_with_registrations;
 
   const rcutils_ret_t rcutils_ret = rcutils_hash_map_get(
@@ -212,15 +232,28 @@ rcl_ret_t rcl_node_type_cache_register_type(
   return RCL_RET_OK;
 }
 
-rcl_ret_t rcl_node_type_cache_unregister_type(
+rcl_ret_t rcl_node_type_cache_register_type(
+  const rcl_node_t * node, const rosidl_type_hash_t * type_hash,
+  const rosidl_runtime_c__type_description__TypeDescription * type_description,
+  const rosidl_runtime_c__type_description__TypeSource__Sequence * type_description_sources)
+{
+  RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_description, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_description_sources, RCL_RET_INVALID_ARGUMENT);
+
+  rcl_type_cache_lock(node);
+  rcl_ret_t ret = register_type_locked(node, type_hash, type_description, type_description_sources);
+  rcl_type_cache_unlock(node);
+  return ret;
+}
+
+static rcl_ret_t unregister_type_locked(
   const rcl_node_t * node,
   const rosidl_type_hash_t * type_hash)
 {
   rcl_type_info_with_registration_count_t type_info;
-
-  RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
-  RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
-  RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
 
   if (RCUTILS_RET_OK !=
     rcutils_hash_map_get(
@@ -257,4 +290,18 @@ rcl_ret_t rcl_node_type_cache_unregister_type(
   }
 
   return RCL_RET_OK;
+}
+
+rcl_ret_t rcl_node_type_cache_unregister_type(
+  const rcl_node_t * node,
+  const rosidl_type_hash_t * type_hash)
+{
+  RCL_CHECK_ARGUMENT_FOR_NULL(node, RCL_RET_INVALID_ARGUMENT);
+  RCL_CHECK_ARGUMENT_FOR_NULL(node->impl, RCL_RET_NODE_INVALID);
+  RCL_CHECK_ARGUMENT_FOR_NULL(type_hash, RCL_RET_INVALID_ARGUMENT);
+
+  rcl_type_cache_lock(node);
+  rcl_ret_t ret = unregister_type_locked(node, type_hash);
+  rcl_type_cache_unlock(node);
+  return ret;
 }

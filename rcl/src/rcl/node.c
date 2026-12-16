@@ -556,13 +556,15 @@ void rcl_node_type_description_service_handle_request(
     return;
   }
 
+  // The last unregister frees the description and sources. Protect both copies.
+  rcl_type_cache_lock(node);
   if (RCUTILS_RET_OK !=
-    rcl_node_type_cache_get_type_info(node, &type_hash, &type_info))
+    rcl_node_type_cache_get_type_info_locked(node, &type_hash, &type_info))
   {
     rosidl_runtime_c__String__assign(
       &response->failure_reason,
       "Type not currently in use by this node");
-    return;
+    goto unlock;
   }
 
   if (!type_description_interfaces__msg__TypeDescription__copy(
@@ -571,7 +573,7 @@ void rcl_node_type_description_service_handle_request(
     rosidl_runtime_c__String__assign(
       &response->failure_reason,
       "Failed to populate TypeDescription to response.");
-    return;
+    goto unlock;
   }
 
   if (request->include_type_sources) {
@@ -581,11 +583,14 @@ void rcl_node_type_description_service_handle_request(
       rosidl_runtime_c__String__assign(
         &response->failure_reason,
         "Failed to populate TypeSource_Sequence to response.");
-      return;
+      goto unlock;
     }
   }
 
   response->successful = true;
+
+unlock:
+  rcl_type_cache_unlock(node);
 }
 
 rcl_ret_t rcl_node_type_description_service_init(
