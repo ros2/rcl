@@ -445,6 +445,19 @@ TEST_F(TestGetTypeDescSrvFixture, test_handle_request_error_state_and_type_name)
     type_description_interfaces__srv__GetTypeDescription_Response__fini(&response);
   }
 
+  // Well-formed but unregistered hash: failure is reported in the
+  // response, and the lookup sets no error state to leak.
+  {
+    type_description_interfaces__srv__GetTypeDescription_Response response;
+    handle_request(
+      "RIHS01_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      GET_TYPE_DESCRIPTION_SRV_TYPE_NAME, &response);
+    EXPECT_EQ(response.successful, false);
+    EXPECT_GT(strlen(response.failure_reason.data), 0);
+    EXPECT_FALSE(rcl_error_is_set());
+    type_description_interfaces__srv__GetTypeDescription_Response__fini(&response);
+  }
+
   // Valid hash but mismatched type_name.
   {
     type_description_interfaces__srv__GetTypeDescription_Response response;

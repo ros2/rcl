@@ -547,25 +547,27 @@ void rcl_node_type_description_service_handle_request(
   if (RCUTILS_RET_OK !=
     rosidl_parse_type_hash_string(request->type_hash.data, &type_hash))
   {
+    // Consume the parse error here: it is reported in the log and in
+    // the response, so it must not leak into the thread-local error
+    // state seen by the next call on this thread.
     RCUTILS_LOG_ERROR_NAMED(
-      ROS_PACKAGE_NAME, "Failed to parse type hash '%s'",
-      request->type_hash.data);
+      ROS_PACKAGE_NAME, "Failed to parse type hash '%s': %s",
+      request->type_hash.data, rcl_get_error_string().str);
+    rcl_reset_error();
     rosidl_runtime_c__String__assign(
       &response->failure_reason,
       "Failed to parse type hash");
-    // The failure is reported in the response, so do not leave the
-    // thread-local error state set for the next call on this thread.
-    rcl_reset_error();
     return;
   }
 
   if (RCUTILS_RET_OK !=
     rcl_node_type_cache_get_type_info(node, &type_hash, &type_info))
   {
+    // A hash that is simply not registered sets no error state, and
+    // any real error from the lookup must not be erased here.
     rosidl_runtime_c__String__assign(
       &response->failure_reason,
       "Type not currently in use by this node");
-    rcl_reset_error();
     return;
   }
 
