@@ -69,8 +69,10 @@ public:
     rcl_ret_t ret = rcl_node_fini(this->node_ptr);
     delete this->node_ptr;
     EXPECT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
-    ret = rcl_shutdown(this->context_ptr);
-    EXPECT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
+    if (rcl_context_is_valid(this->context_ptr)) {
+      ret = rcl_shutdown(this->context_ptr);
+      EXPECT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
+    }
     ret = rcl_context_fini(this->context_ptr);
     delete this->context_ptr;
     EXPECT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
@@ -969,5 +971,20 @@ TEST_F(TestPublisherFixture, test_mock_publisher_fini_fail) {
   auto mock = mocking_utils::patch_and_return("lib:rcl", rmw_destroy_publisher, RMW_RET_ERROR);
   ret = rcl_publisher_fini(&publisher, this->node_ptr);
   EXPECT_EQ(RCL_RET_ERROR, ret) << rcl_get_error_string().str;
+  rcl_reset_error();
+}
+
+TEST_F(TestPublisherFixtureInit, return_loan_after_shutdown)
+{
+  test_msgs__msg__BasicTypes msg{};
+  auto mock = mocking_utils::patch_and_return(
+    "lib:rcl", rmw_return_loaned_message_from_publisher, RMW_RET_OK);
+  ASSERT_EQ(RCL_RET_OK, rcl_shutdown(context_ptr));
+  EXPECT_EQ(RCL_RET_OK, rcl_return_loaned_message_from_publisher(&publisher, &msg));
+  rcl_reset_error();
+  void * loan = nullptr;
+  EXPECT_EQ(RCL_RET_PUBLISHER_INVALID, rcl_borrow_loaned_message(&publisher, ts, &loan));
+  rcl_reset_error();
+  EXPECT_EQ(RCL_RET_PUBLISHER_INVALID, rcl_publish_loaned_message(&publisher, &msg, nullptr));
   rcl_reset_error();
 }
