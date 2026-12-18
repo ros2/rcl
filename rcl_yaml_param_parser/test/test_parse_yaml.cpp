@@ -16,6 +16,7 @@
 
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "osrf_testing_tools_cpp/scope_exit.hpp"
@@ -527,31 +528,224 @@ TEST(test_file_parser, params_with_no_node) {
   EXPECT_FALSE(res);
 }
 
-TEST(test_file_parser, no_alias_support) {
+// Parse a file of the test directory, the caller finalizes the returned structure.
+static rcl_params_t *
+parse_test_file(const char * filename, bool & res)
+{
   rcutils_reset_error();
   EXPECT_TRUE(rcutils_get_cwd(cur_dir, 1024)) << rcutils_get_error_string().str;
   rcutils_allocator_t allocator = rcutils_get_default_allocator();
   char * test_path = rcutils_join_path(cur_dir, "test", allocator);
-  ASSERT_TRUE(NULL != test_path) << rcutils_get_error_string().str;
+  EXPECT_TRUE(NULL != test_path) << rcutils_get_error_string().str;
+  char * path = rcutils_join_path(test_path, filename, allocator);
+  EXPECT_TRUE(NULL != path) << rcutils_get_error_string().str;
   OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
   {
     allocator.deallocate(test_path, allocator.state);
-  });
-  char * path = rcutils_join_path(test_path, "no_alias_support.yaml", allocator);
-  ASSERT_TRUE(NULL != path) << rcutils_get_error_string().str;
-  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
-  {
     allocator.deallocate(path, allocator.state);
   });
-  ASSERT_TRUE(rcutils_exists(path)) << "No test YAML file found at " << path;
+  EXPECT_TRUE(rcutils_exists(path)) << "No test YAML file found at " << path;
+  rcl_params_t * params_hdl = rcl_yaml_node_struct_init(allocator);
+  EXPECT_TRUE(NULL != params_hdl) << rcutils_get_error_string().str;
+  res = (NULL != params_hdl) && rcl_parse_yaml_file(path, params_hdl);
+  return params_hdl;
+}
+
+// Test anchors and aliases (https://github.com/ros2/rcl/issues/563).
+TEST(test_file_parser, alias) {
+  bool res = false;
+  rcl_params_t * params_hdl = parse_test_file("alias_correct.yaml", res);
+  ASSERT_TRUE(NULL != params_hdl);
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    rcl_yaml_node_struct_fini(params_hdl);
+  });
+  ASSERT_TRUE(res) << rcutils_get_error_string().str;
+  ASSERT_EQ(4U, params_hdl->num_nodes);
+
+  // The second node is an alias of all the parameters of the first one.
+  for (const char * node_name : {"lidar_ns/lidar_1", "lidar_ns/lidar_2"}) {
+    SCOPED_TRACE(node_name);
+    rcl_variant_t * param_value = rcl_yaml_node_struct_get(node_name, "id", params_hdl);
+    ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+    ASSERT_TRUE(NULL != param_value->integer_value);
+    EXPECT_EQ(10, *param_value->integer_value);
+
+    // A scalar
+    for (const char * param_name : {"name", "spec"}) {
+      SCOPED_TRACE(param_name);
+      param_value = rcl_yaml_node_struct_get(node_name, param_name, params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->string_value);
+      EXPECT_STREQ("front_lidar", param_value->string_value);
+    }
+
+    // A sequence
+    for (const char * param_name : {"ports", "backup_ports"}) {
+      SCOPED_TRACE(param_name);
+      param_value = rcl_yaml_node_struct_get(node_name, param_name, params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->integer_array_value);
+      ASSERT_EQ(3U, param_value->integer_array_value->size);
+      EXPECT_EQ(2438, param_value->integer_array_value->values[0]);
+      EXPECT_EQ(2439, param_value->integer_array_value->values[1]);
+      EXPECT_EQ(2440, param_value->integer_array_value->values[2]);
+    }
+
+    // A mapping, the parameters are in the namespace of the key that the alias is the value of
+    for (const std::string ns : {"driver.", "backup_driver."}) {
+      SCOPED_TRACE(ns);
+      param_value = rcl_yaml_node_struct_get(node_name, (ns + "dt").c_str(), params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->double_value);
+      EXPECT_DOUBLE_EQ(0.01, *param_value->double_value);
+
+      param_value = rcl_yaml_node_struct_get(node_name, (ns + "frames").c_str(), params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->string_array_value);
+      ASSERT_EQ(2U, param_value->string_array_value->size);
+      EXPECT_STREQ("lidar", param_value->string_array_value->data[0]);
+      EXPECT_STREQ("base", param_value->string_array_value->data[1]);
+
+      param_value = rcl_yaml_node_struct_get(
+        node_name, (ns + "filter.enabled").c_str(), params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->bool_value);
+      EXPECT_TRUE(*param_value->bool_value);
+    }
+
+    // Aliases as the elements of a sequence, after an alias of a mapping
+    param_value = rcl_yaml_node_struct_get(node_name, "rates", params_hdl);
+    ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+    ASSERT_TRUE(NULL != param_value->double_array_value);
+    ASSERT_EQ(4U, param_value->double_array_value->size);
+    EXPECT_DOUBLE_EQ(100.0, param_value->double_array_value->values[0]);
+    EXPECT_DOUBLE_EQ(10.0, param_value->double_array_value->values[1]);
+    EXPECT_DOUBLE_EQ(10.0, param_value->double_array_value->values[2]);
+    EXPECT_DOUBLE_EQ(100.0, param_value->double_array_value->values[3]);
+
+    // The tag of the anchored node applies to the alias as well
+    for (const char * param_name : {"tag", "tag_copy"}) {
+      SCOPED_TRACE(param_name);
+      param_value = rcl_yaml_node_struct_get(node_name, param_name, params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->string_value);
+      EXPECT_STREQ("1234", param_value->string_value);
+    }
+  }
+  // No parameter ends up in the namespace of an alias that comes before it.
+  EXPECT_EQ(14U, params_hdl->params[0].num_params);
+  EXPECT_EQ(14U, params_hdl->params[1].num_params);
+  EXPECT_EQ(5U, params_hdl->params[2].num_params);
+  EXPECT_EQ(5U, params_hdl->params[3].num_params);
+
+  // The second node is an alias of the first one, which uses anchors of another node.
+  for (const char * node_name : {"camera_left", "camera_right"}) {
+    SCOPED_TRACE(node_name);
+    rcl_variant_t * param_value = rcl_yaml_node_struct_get(node_name, "fps", params_hdl);
+    ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+    ASSERT_TRUE(NULL != param_value->integer_value);
+    EXPECT_EQ(30, *param_value->integer_value);
+
+    param_value = rcl_yaml_node_struct_get(node_name, "name", params_hdl);
+    ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+    ASSERT_TRUE(NULL != param_value->string_value);
+    EXPECT_STREQ("front_lidar", param_value->string_value);
+
+    param_value = rcl_yaml_node_struct_get(node_name, "driver.spare.dt", params_hdl);
+    ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+    ASSERT_TRUE(NULL != param_value->double_value);
+    EXPECT_DOUBLE_EQ(0.01, *param_value->double_value);
+
+    param_value = rcl_yaml_node_struct_get(
+      node_name, "driver.spare.filter.enabled", params_hdl);
+    ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+    ASSERT_TRUE(NULL != param_value->bool_value);
+    EXPECT_TRUE(*param_value->bool_value);
+  }
+}
+
+// An anchor can be defined again in another document of the same file.
+TEST(test_file_parser, alias_same_anchor_in_documents) {
+  bool res = false;
+  rcl_params_t * params_hdl = parse_test_file("alias_same_anchor_in_documents.yaml", res);
+  ASSERT_TRUE(NULL != params_hdl);
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    rcl_yaml_node_struct_fini(params_hdl);
+  });
+  ASSERT_TRUE(res) << rcutils_get_error_string().str;
+
+  rcl_variant_t * param_value = rcl_yaml_node_struct_get("lidar_ns/lidar_1", "spec", params_hdl);
+  ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != param_value->string_value);
+  EXPECT_STREQ("front_lidar", param_value->string_value);
+
+  param_value = rcl_yaml_node_struct_get("lidar_ns/lidar_2", "spec", params_hdl);
+  ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != param_value->string_value);
+  EXPECT_STREQ("rear_lidar", param_value->string_value);
+}
+
+TEST(test_file_parser, alias_errors) {
+  const std::vector<std::pair<const char *, const char *>> files = {
+    {"alias_no_anchor.yaml", "Alias 'FL' at line 9 has no anchor"},
+    {"alias_before_anchor.yaml", "Alias 'FL' at line 7 has no anchor"},
+    {"alias_other_document.yaml", "Alias 'FL' at line 12 has no anchor"},
+    {"alias_recursive.yaml", "Alias 'driver' at line 9 refers to the node it is part of"},
+    {"alias_duplicate_anchor.yaml", "Anchor 'FL' at line 8 is already defined at line 7"},
+    {"alias_too_large.yaml", "Aliases expand to more than"},
+  };
+  for (const auto & file : files) {
+    SCOPED_TRACE(file.first);
+    bool res = true;
+    rcl_params_t * params_hdl = parse_test_file(file.first, res);
+    ASSERT_TRUE(NULL != params_hdl);
+    OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+    {
+      rcl_yaml_node_struct_fini(params_hdl);
+    });
+    EXPECT_FALSE(res);
+    ASSERT_TRUE(rcutils_error_is_set());
+    const std::string message = rcutils_get_error_string().str;
+    EXPECT_NE(std::string::npos, message.find(file.second)) << message;
+    rcutils_reset_error();
+  }
+}
+
+// An alias in a single value has no anchor to refer to, unless the value defines it.
+TEST(test_value_parser, alias) {
+  rcutils_reset_error();
+  rcutils_allocator_t allocator = rcutils_get_default_allocator();
   rcl_params_t * params_hdl = rcl_yaml_node_struct_init(allocator);
   ASSERT_TRUE(NULL != params_hdl) << rcutils_get_error_string().str;
   OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
   {
     rcl_yaml_node_struct_fini(params_hdl);
   });
-  bool res = rcl_parse_yaml_file(path, params_hdl);
-  EXPECT_FALSE(res);
+
+  EXPECT_FALSE(rcl_parse_yaml_value("node", "undefined", "*FL", params_hdl));
+  ASSERT_TRUE(rcutils_error_is_set());
+  const std::string message = rcutils_get_error_string().str;
+  EXPECT_NE(std::string::npos, message.find("Alias 'FL' at line 1 has no anchor")) << message;
+  rcutils_reset_error();
+
+  ASSERT_TRUE(rcl_parse_yaml_value("node", "anchored", "&FL 7", params_hdl)) <<
+    rcutils_get_error_string().str;
+  rcl_variant_t * param_value = rcl_yaml_node_struct_get("node", "anchored", params_hdl);
+  ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != param_value->integer_value);
+  EXPECT_EQ(7, *param_value->integer_value);
+
+  ASSERT_TRUE(rcl_parse_yaml_value("node", "sequence", "[&FL 7, 8, *FL]", params_hdl)) <<
+    rcutils_get_error_string().str;
+  param_value = rcl_yaml_node_struct_get("node", "sequence", params_hdl);
+  ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != param_value->integer_array_value);
+  ASSERT_EQ(3U, param_value->integer_array_value->size);
+  EXPECT_EQ(7, param_value->integer_array_value->values[0]);
+  EXPECT_EQ(8, param_value->integer_array_value->values[1]);
+  EXPECT_EQ(7, param_value->integer_array_value->values[2]);
 }
 
 TEST(test_file_parser, empty_string) {

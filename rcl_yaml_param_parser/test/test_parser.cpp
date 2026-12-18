@@ -410,11 +410,12 @@ TEST(RclYamlParamParser, test_parse_file_with_bad_allocator) {
   });
 
   const std::vector<std::string> filenames = {
+    "alias_correct.yaml",
+    "alias_recursive.yaml",
     "correct_config.yaml",
     "empty_string.yaml",
     "indented_name_space.yaml",
     "multi_ns_correct.yaml",
-    "no_alias_support.yaml",
     "no_value1.yaml",
     "overlay.yaml",
     "params_with_no_node.yaml",

@@ -26,6 +26,28 @@ NOTE: It only supports canonical int and float types
         <field2_name>: <field2_value>
 ```
 
+## Anchors and aliases
+
+A node of the file can be given a name with an anchor (`&name`), and be used again with an alias (`*name`).
+An alias is replaced by a copy of the node that carries the anchor, which can be a value, a sequence, or a mapping such as a parameter namespace or all the parameters of a node.
+
+```
+lidar_front:
+  ros__parameters: &lidar
+    frames: &frames ["lidar", "base"]
+    other_frames: *frames
+    driver: &driver
+      rate: 10.0
+    backup_driver: *driver
+lidar_rear:
+  ros__parameters: *lidar
+```
+
+- An anchor must be defined before the aliases that refer to it, and only once in a document.
+- An alias cannot refer to a node that it is part of.
+- The node that carries an anchor is read like any other node, an anchor inside `ros__parameters` also defines the parameters it is written on.
+- All the aliases of a file together can add 100000 events at most, where an event is a key, a value, or the start or the end of a sequence or of a mapping.
+
 This package depends on C libyaml.
 
 ## Quality Declaration
