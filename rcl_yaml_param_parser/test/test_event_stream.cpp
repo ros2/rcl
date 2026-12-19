@@ -202,6 +202,89 @@ TEST(TestEventStream, alias_errors) {
   expect_error("a: &x [1]\nb: &x {c: 2}\n", "Anchor 'x' at line 2 is already defined at line 1");
 }
 
+TEST(TestEventStream, merge_key) {
+  const std::string base = "base: &b {p: 1, q: 2}\n";
+  const Events base_events = {"doc", "{", "base", "{", "p", "1", "q", "2", "}"};
+  auto expect_events = [&base, &base_events](const std::string & text, Events expected)
+    {
+      SCOPED_TRACE(text);
+      Events events;
+      ASSERT_EQ(RCUTILS_RET_OK, read_events(base + text, events)) <<
+        rcutils_get_error_string().str;
+      expected.insert(expected.begin(), base_events.begin(), base_events.end());
+      expected.push_back("}");
+      EXPECT_EQ(expected, events);
+    };
+
+  // The keys of the mapping override the merged ones, wherever the merge key is.
+  expect_events("d:\n  <<: *b\n  p: 10\n", {"d", "{", "q", "2", "p", "10", "}"});
+  expect_events("d:\n  p: 10\n  <<: *b\n", {"d", "{", "q", "2", "p", "10", "}"});
+  expect_events("d:\n  <<: *b\n", {"d", "{", "p", "1", "q", "2", "}"});
+  expect_events("d:\n  <<: *b\n  r: 3\n", {"d", "{", "p", "1", "q", "2", "r", "3", "}"});
+
+  // A mapping that is written out instead of an alias.
+  expect_events("d:\n  <<: {p: 5, r: 3}\n  p: 10\n", {"d", "{", "r", "3", "p", "10", "}"});
+
+  // The first mapping of a sequence overrides the next ones.
+  expect_events(
+    "c: &c {p: 5, r: 3}\nd:\n  <<: [*b, *c]\n",
+    {"c", "{", "p", "5", "r", "3", "}", "d", "{", "r", "3", "p", "1", "q", "2", "}"});
+  expect_events(
+    "c: &c {p: 5, r: 3}\nd:\n  <<: [*c, *b, {s: 4}]\n",
+    {"c", "{", "p", "5", "r", "3", "}", "d", "{", "s", "4", "q", "2", "p", "5", "r", "3", "}"});
+  expect_events("d:\n  <<: []\n  r: 3\n", {"d", "{", "r", "3", "}"});
+
+  // The last of several merge keys overrides the ones before.
+  expect_events(
+    "c: &c {p: 5, r: 3}\nd:\n  <<: *b\n  <<: *c\n",
+    {"c", "{", "p", "5", "r", "3", "}", "d", "{", "q", "2", "p", "5", "r", "3", "}"});
+
+  // A merged mapping that has a merge key itself.
+  expect_events(
+    "c: &c\n  <<: *b\n  q: 20\n  r: 3\nd:\n  <<: *c\n  r: 30\n",
+    {"c", "{", "p", "1", "q", "20", "r", "3", "}", "d", "{", "p", "1", "q", "20", "r", "30", "}"});
+
+  // The value of a merged key is replaced as a whole, it is not merged in turn.
+  expect_events(
+    "c: &c {sub: {x: 1, y: 2}, t: [1, 2]}\nd:\n  <<: *c\n  sub: {x: 10}\n",
+    {"c", "{", "sub", "{", "x", "1", "y", "2", "}", "t", "[", "1", "2", "]", "}",
+      "d", "{", "t", "[", "1", "2", "]", "sub", "{", "x", "10", "}", "}"});
+
+  // A merge key in a mapping that is the value of an alias, and in a nested mapping.
+  expect_events(
+    "c: &c\n  <<: *b\n  sub:\n    <<: *b\n    q: 20\nd: *c\n",
+    {"c", "{", "p", "1", "q", "2", "sub", "{", "p", "1", "q", "20", "}", "}",
+      "d", "{", "p", "1", "q", "2", "sub", "{", "p", "1", "q", "20", "}", "}"});
+
+  // Only a plain scalar is a merge key.
+  expect_events("d:\n  \"<<\": 5\n  '<<': 6\n", {"d", "{", "<<", "5", "<<", "6", "}"});
+  expect_events("d:\n  !!str <<: 5\n", {"d", "{", "<<", "5", "}"});
+  expect_events("d:\n  !!merge <<: *b\n", {"d", "{", "p", "1", "q", "2", "}"});
+  expect_events("d: [<<, 1]\n", {"d", "[", "<<", "1", "]"});
+  expect_events("d: <<\n", {"d", "<<"});
+}
+
+TEST(TestEventStream, merge_key_errors) {
+  const std::string message = "is not a mapping or a sequence of mappings";
+  expect_error("d:\n  <<: 5\n", "Value of the merge key at line 2 " + message);
+  expect_error("s: &s 5\nd:\n  <<: *s\n", "Value of the merge key at line 3 " + message);
+  expect_error("d:\n  <<: [1, 2]\n", "Value of the merge key at line 2 " + message);
+  expect_error("b: &b {p: 1}\nd:\n  <<: [*b, [*b]]\n", message);
+  expect_error("d:\n  <<: *b\nb: &b {p: 1}\n", "Alias 'b' at line 2 has no anchor");
+
+  // Each level merges ten times the level before, which the keys of the level hide.
+  std::string text = "l0: &l0 {a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0, j: 0}\n";
+  for (int level = 1; level <= 6; ++level) {
+    const std::string previous = "*l" + std::to_string(level - 1);
+    text += "l" + std::to_string(level) + ": &l" + std::to_string(level) + " {<<: [";
+    for (int i = 0; i < 10; ++i) {
+      text += (0 == i ? "" : ", ") + previous;
+    }
+    text += "]}\n";
+  }
+  expect_error(text, "Merge keys expand to more than");
+}
+
 TEST(TestEventStream, invalid_yaml) {
   expect_error("a: [1, 2\nb: 3\n", "Error parsing a event near line");
   expect_error("a: 1\n  b: 2\n", "Error parsing a event near line");

@@ -35,19 +35,30 @@ extern "C"
  * and aliases can nest, so that the expanded size can grow exponentially with the size
  * of the file.
  * This bounds the memory and the time spent on such a file.
+ * It is also the maximum number of keys that the merge keys of one mapping can add to it.
  */
 #define MAX_NUM_EXPANDED_EVENTS 100000U
 
 /// Maximum nesting depth of collections and alias dereferences in one YAML stream.
 #define MAX_EVENT_NESTING_DEPTH 1000U
 
-/// The events of a YAML stream, with every alias replaced by the node it refers to.
+/// The events of a YAML stream, with the aliases and the merge keys resolved.
 /**
  * libyaml reports an alias as a single event and leaves it to the application to find
  * the node carrying the anchor of the same name.
  * This reads all the events of a stream, resolves the aliases, and hands the events
  * out as if the anchored nodes had been written out in place of each alias.
  * An event that is handed out is therefore never a `YAML_ALIAS_EVENT`.
+ *
+ * libyaml does not interpret the merge key `<<` either, which is defined for YAML 1.1 in
+ * https://yaml.org/type/merge.html.
+ * A mapping that has merge keys is handed out as if it had been written out with the
+ * keys of the mappings it merges: first the merged keys that the mapping does not
+ * override, then its own keys.
+ * A merged key is overridden by the same key in the mapping itself, wherever the merge
+ * key is in the mapping, or in a mapping that comes earlier in the sequence of mappings
+ * that the merge key has for value.
+ * A plain `<<` is a merge key, a quoted one or one tagged `!!str` is an ordinary key.
  */
 typedef struct event_stream_s
 {
@@ -86,7 +97,8 @@ typedef struct event_stream_s
  * \return `RCUTILS_RET_INVALID_ARGUMENT` if any argument is invalid, or
  * \return `RCUTILS_RET_BAD_ALLOC` if allocating memory failed, or
  * \return `RCUTILS_RET_ERROR` if the input is not valid YAML, an alias has no anchor
- *   or refers to the node it is part of, an anchor is defined twice in a document, or
+ *   or refers to the node it is part of, an anchor is defined twice in a document,
+ *   the value of a merge key is not a mapping or a sequence of mappings, or
  *   a limit was exceeded.
  */
 RCL_YAML_PARAM_PARSER_PUBLIC

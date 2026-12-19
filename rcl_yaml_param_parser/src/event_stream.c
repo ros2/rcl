@@ -26,6 +26,10 @@
 /// Marks the end of the chain of the collections that are still open.
 #define NO_EVENT_INDEX SIZE_MAX
 
+/// Key of a mapping whose value is merged into the mapping, and its tag.
+#define MERGE_KEY "<<"
+#define MERGE_TAG "tag:yaml.org,2002:merge"
+
 /// An anchor, and the node that carries it.
 typedef struct anchor_s
 {
@@ -42,6 +46,25 @@ typedef struct anchor_table_s
   size_t num_anchors;
   size_t capacity_anchors;
 } anchor_table_t;
+
+/// A key of a mapping and its value, as the indexes of their first events.
+typedef struct pair_s
+{
+  size_t key;
+  size_t value;
+  /// True if the pair comes from the value of a merge key.
+  bool merged;
+  /// True if the pair is reached through an alias.
+  bool expanded;
+} pair_t;
+
+/// The pairs of a mapping, with the lowest precedence first.
+typedef struct pair_list_s
+{
+  pair_t * pairs;
+  size_t num_pairs;
+  size_t capacity_pairs;
+} pair_list_t;
 
 static uint32_t
 event_line(const yaml_event_t * event)
@@ -301,7 +324,236 @@ emit_event(event_stream_t * stream, const size_t idx, const bool expanded)
 }
 
 ///
-/// Append the events of the node that starts at idx, following the aliases
+/// Get the index of the node at idx, or of the node that it refers to if it is an alias
+///
+static size_t
+dereference(const event_stream_t * stream, const size_t idx)
+{
+  return (YAML_ALIAS_EVENT == stream->events[idx].type) ? stream->links[idx] : idx;
+}
+
+///
+/// Check that the nesting depth is within the limit
+///
+static rcutils_ret_t
+check_depth(const event_stream_t * stream, const size_t idx, const uint32_t depth)
+{
+  if (depth > MAX_EVENT_NESTING_DEPTH) {
+    RCUTILS_SET_ERROR_MSG_WITH_FORMAT_STRING(
+      "Nodes are nested more than %u levels deep at line %u",
+      MAX_EVENT_NESTING_DEPTH, event_line(&stream->events[idx]));
+    return RCUTILS_RET_ERROR;
+  }
+  return RCUTILS_RET_OK;
+}
+
+///
+/// Tell if the node at idx is a merge key, given that it is a key of a mapping
+///
+static bool
+is_merge_key(const event_stream_t * stream, const size_t idx)
+{
+  const yaml_event_t * event = &stream->events[idx];
+  if (YAML_SCALAR_EVENT != event->type) {
+    return false;
+  }
+  if ((strlen(MERGE_KEY) != event->data.scalar.length) ||
+    (0 != strcmp((const char *)event->data.scalar.value, MERGE_KEY)))
+  {
+    return false;
+  }
+  if (NULL != event->data.scalar.tag) {
+    return 0 == strcmp((const char *)event->data.scalar.tag, MERGE_TAG);
+  }
+  // A quoted "<<" is a string.
+  return YAML_PLAIN_SCALAR_STYLE == event->data.scalar.style;
+}
+
+///
+/// Tell if the mapping that starts at idx has a merge key
+///
+static bool
+has_merge_key(const event_stream_t * stream, const size_t idx)
+{
+  const size_t end = stream->links[idx];
+  size_t key = idx + 1U;
+  while (key < end) {
+    if (is_merge_key(stream, key)) {
+      return true;
+    }
+    const size_t value = node_end(stream, key) + 1U;
+    key = node_end(stream, value) + 1U;
+  }
+  return false;
+}
+
+static rcutils_ret_t
+collect_merged_pairs(
+  const event_stream_t * stream,
+  const size_t idx,
+  const bool expanded,
+  const uint32_t depth,
+  pair_list_t * list);
+
+///
+/// Append the pairs of the mapping that starts at idx to a list, the pairs it merges first
+///
+static rcutils_ret_t
+collect_pairs(
+  const event_stream_t * stream,
+  const size_t idx,
+  const bool merged,
+  const bool expanded,
+  const uint32_t depth,
+  pair_list_t * list)
+{
+  rcutils_ret_t ret = check_depth(stream, idx, depth);
+  const size_t end = stream->links[idx];
+  // The pairs of the mapping take precedence over the ones it merges, wherever the merge
+  // keys are in the mapping, so that they are appended after them.
+  for (size_t key = idx + 1U; (RCUTILS_RET_OK == ret) && (key < end); ) {
+    const size_t value = node_end(stream, key) + 1U;
+    if (is_merge_key(stream, key)) {
+      ret = collect_merged_pairs(stream, value, expanded, depth + 1U, list);
+    }
+    key = node_end(stream, value) + 1U;
+  }
+  for (size_t key = idx + 1U; (RCUTILS_RET_OK == ret) && (key < end); ) {
+    const size_t value = node_end(stream, key) + 1U;
+    if (!is_merge_key(stream, key)) {
+      if (merged && (list->num_pairs >= MAX_NUM_EXPANDED_EVENTS)) {
+        RCUTILS_SET_ERROR_MSG_WITH_FORMAT_STRING(
+          "Merge keys expand to more than %u keys", MAX_NUM_EXPANDED_EVENTS);
+        return RCUTILS_RET_ERROR;
+      }
+      ret = reserve_one(
+        (void **)&list->pairs, list->num_pairs, &list->capacity_pairs, sizeof(pair_t),
+        stream->allocator);
+      if (RCUTILS_RET_OK == ret) {
+        const pair_t pair = {key, value, merged, expanded};
+        list->pairs[list->num_pairs] = pair;
+        list->num_pairs++;
+      }
+    }
+    key = node_end(stream, value) + 1U;
+  }
+  return ret;
+}
+
+///
+/// Append the pairs of the value of a merge key to a list
+///
+static rcutils_ret_t
+collect_merged_pairs(
+  const event_stream_t * stream,
+  const size_t idx,
+  const bool expanded,
+  const uint32_t depth,
+  pair_list_t * list)
+{
+  const size_t node = dereference(stream, idx);
+  const bool node_expanded = expanded || (node != idx);
+  const yaml_event_t * event = &stream->events[node];
+  if (YAML_MAPPING_START_EVENT == event->type) {
+    return collect_pairs(stream, node, true, node_expanded, depth, list);
+  }
+  bool is_valid = (YAML_SEQUENCE_START_EVENT == event->type);
+  rcutils_ret_t ret = RCUTILS_RET_OK;
+  if (is_valid) {
+    // The first mapping of the sequence takes precedence over the next ones, so that
+    // the mappings are appended starting with the last one.
+    const size_t end = stream->links[node];
+    size_t num_remaining = 0U;
+    for (size_t item = node + 1U; item < end; item = node_end(stream, item) + 1U) {
+      num_remaining++;
+    }
+    for (; is_valid && (RCUTILS_RET_OK == ret) && (num_remaining > 0U); --num_remaining) {
+      size_t item = node + 1U;
+      for (size_t i = 1U; i < num_remaining; ++i) {
+        item = node_end(stream, item) + 1U;
+      }
+      const size_t mapping = dereference(stream, item);
+      is_valid = (YAML_MAPPING_START_EVENT == stream->events[mapping].type);
+      if (is_valid) {
+        ret = collect_pairs(
+          stream, mapping, true, node_expanded || (mapping != item), depth + 1U, list);
+      }
+    }
+  }
+  if (!is_valid) {
+    RCUTILS_SET_ERROR_MSG_WITH_FORMAT_STRING(
+      "Value of the merge key at line %u is not a mapping or a sequence of mappings",
+      event_line(&stream->events[idx]));
+    ret = RCUTILS_RET_ERROR;
+  }
+  return ret;
+}
+
+///
+/// Tell if two keys of a mapping are the same scalar
+///
+static bool
+is_same_key(const event_stream_t * stream, const size_t lhs, const size_t rhs)
+{
+  const yaml_event_t * lhs_event = &stream->events[dereference(stream, lhs)];
+  const yaml_event_t * rhs_event = &stream->events[dereference(stream, rhs)];
+  if ((YAML_SCALAR_EVENT != lhs_event->type) || (YAML_SCALAR_EVENT != rhs_event->type)) {
+    return false;
+  }
+  return (lhs_event->data.scalar.length == rhs_event->data.scalar.length) &&
+         (0 == memcmp(
+           lhs_event->data.scalar.value, rhs_event->data.scalar.value,
+           lhs_event->data.scalar.length));
+}
+
+static rcutils_ret_t
+resolve_node(
+  event_stream_t * stream,
+  const size_t idx,
+  const bool expanded,
+  const uint32_t depth);
+
+///
+/// Append the events of the mapping that starts at idx, which has at least one merge key
+///
+static rcutils_ret_t
+resolve_merged_mapping(
+  event_stream_t * stream,
+  const size_t idx,
+  const bool expanded,
+  const uint32_t depth)
+{
+  pair_list_t list = {NULL, 0U, 0U};
+  rcutils_ret_t ret = collect_pairs(stream, idx, false, expanded, depth, &list);
+  if (RCUTILS_RET_OK == ret) {
+    ret = emit_event(stream, idx, expanded);
+  }
+  for (size_t i = 0U; (RCUTILS_RET_OK == ret) && (i < list.num_pairs); ++i) {
+    const pair_t * pair = &list.pairs[i];
+    // A merged pair gives way to any pair of higher precedence that has the same key.
+    bool overridden = false;
+    for (size_t j = i + 1U; pair->merged && !overridden && (j < list.num_pairs); ++j) {
+      overridden = is_same_key(stream, pair->key, list.pairs[j].key);
+    }
+    if (overridden) {
+      continue;
+    }
+    ret = resolve_node(stream, pair->key, pair->expanded, depth + 1U);
+    if (RCUTILS_RET_OK == ret) {
+      ret = resolve_node(stream, pair->value, pair->expanded, depth + 1U);
+    }
+  }
+  if (RCUTILS_RET_OK == ret) {
+    ret = emit_event(stream, stream->links[idx], expanded);
+  }
+  if (NULL != list.pairs) {
+    stream->allocator.deallocate(list.pairs, stream->allocator.state);
+  }
+  return ret;
+}
+
+///
+/// Append the events of the node that starts at idx, following the aliases and the merge keys
 ///
 static rcutils_ret_t
 resolve_node(
@@ -311,16 +563,17 @@ resolve_node(
   const uint32_t depth)
 {
   const yaml_event_t * event = &stream->events[idx];
-  if (depth > MAX_EVENT_NESTING_DEPTH) {
-    RCUTILS_SET_ERROR_MSG_WITH_FORMAT_STRING(
-      "Nodes are nested more than %u levels deep at line %u",
-      MAX_EVENT_NESTING_DEPTH, event_line(event));
-    return RCUTILS_RET_ERROR;
+  rcutils_ret_t ret = check_depth(stream, idx, depth);
+  if (RCUTILS_RET_OK != ret) {
+    return ret;
   }
   if (YAML_ALIAS_EVENT == event->type) {
     return resolve_node(stream, stream->links[idx], true, depth + 1U);
   }
-  rcutils_ret_t ret = emit_event(stream, idx, expanded);
+  if ((YAML_MAPPING_START_EVENT == event->type) && has_merge_key(stream, idx)) {
+    return resolve_merged_mapping(stream, idx, expanded, depth);
+  }
+  ret = emit_event(stream, idx, expanded);
   if ((RCUTILS_RET_OK != ret) || !is_collection_start(event)) {
     return ret;
   }

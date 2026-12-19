@@ -695,6 +695,8 @@ TEST(test_file_parser, alias_errors) {
     {"alias_recursive.yaml", "Alias 'driver' at line 9 refers to the node it is part of"},
     {"alias_duplicate_anchor.yaml", "Anchor 'FL' at line 8 is already defined at line 7"},
     {"alias_too_large.yaml", "Aliases expand to more than"},
+    {"merge_key_scalar.yaml",
+      "Value of the merge key at line 9 is not a mapping or a sequence of mappings"},
   };
   for (const auto & file : files) {
     SCOPED_TRACE(file.first);
@@ -711,6 +713,98 @@ TEST(test_file_parser, alias_errors) {
     EXPECT_NE(std::string::npos, message.find(file.second)) << message;
     rcutils_reset_error();
   }
+}
+
+// Test merge keys (https://yaml.org/type/merge.html).
+TEST(test_file_parser, merge_key) {
+  bool res = false;
+  rcl_params_t * params_hdl = parse_test_file("merge_key_correct.yaml", res);
+  ASSERT_TRUE(NULL != params_hdl);
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    rcl_yaml_node_struct_fini(params_hdl);
+  });
+  ASSERT_TRUE(res) << rcutils_get_error_string().str;
+  ASSERT_EQ(7U, params_hdl->num_nodes);
+
+  auto expect_integer = [params_hdl](const char * node_name, const char * name, int64_t value)
+    {
+      SCOPED_TRACE(std::string(node_name) + " " + name);
+      rcl_variant_t * param_value = rcl_yaml_node_struct_get(node_name, name, params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->integer_value);
+      EXPECT_EQ(value, *param_value->integer_value);
+    };
+  auto expect_double = [params_hdl](const char * node_name, const char * name, double value)
+    {
+      SCOPED_TRACE(std::string(node_name) + " " + name);
+      rcl_variant_t * param_value = rcl_yaml_node_struct_get(node_name, name, params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->double_value);
+      EXPECT_DOUBLE_EQ(value, *param_value->double_value);
+    };
+  auto expect_string = [params_hdl](const char * node_name, const char * name, const char * value)
+    {
+      SCOPED_TRACE(std::string(node_name) + " " + name);
+      rcl_variant_t * param_value = rcl_yaml_node_struct_get(node_name, name, params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->string_value);
+      EXPECT_STREQ(value, param_value->string_value);
+    };
+  auto expect_frames = [params_hdl](const char * node_name)
+    {
+      SCOPED_TRACE(node_name);
+      rcl_variant_t * param_value =
+        rcl_yaml_node_struct_get(node_name, "driver.frames", params_hdl);
+      ASSERT_TRUE(NULL != param_value) << rcutils_get_error_string().str;
+      ASSERT_TRUE(NULL != param_value->string_array_value);
+      ASSERT_EQ(2U, param_value->string_array_value->size);
+      EXPECT_STREQ("lidar", param_value->string_array_value->data[0]);
+      EXPECT_STREQ("base", param_value->string_array_value->data[1]);
+    };
+
+  // The node that carries the anchors
+  ASSERT_STREQ("lidar_ns/lidar_1", params_hdl->node_names[0]);
+  expect_integer("lidar_ns/lidar_1", "id", 10);
+  expect_string("lidar_ns/lidar_1", "name", "front_lidar");
+  expect_double("lidar_ns/lidar_1", "driver.dt", 0.01);
+  expect_double("lidar_ns/lidar_1", "driver.gain", 2.0);
+  expect_frames("lidar_ns/lidar_1");
+  EXPECT_EQ(5U, params_hdl->params[0].num_params);
+
+  // Parameters that override the merged ones, the merge key being the first key
+  ASSERT_STREQ("lidar_ns/lidar_2", params_hdl->node_names[1]);
+  expect_integer("lidar_ns/lidar_2", "id", 11);
+  expect_string("lidar_ns/lidar_2", "name", "rear_lidar");
+  expect_double("lidar_ns/lidar_2", "driver.dt", 0.01);
+  expect_double("lidar_ns/lidar_2", "driver.gain", 4.0);
+  expect_frames("lidar_ns/lidar_2");
+  EXPECT_EQ(5U, params_hdl->params[1].num_params);
+
+  // The merge key being the last key, and a namespace that replaces the merged one as a whole
+  ASSERT_STREQ("lidar_ns/lidar_3", params_hdl->node_names[2]);
+  expect_integer("lidar_ns/lidar_3", "id", 12);
+  expect_string("lidar_ns/lidar_3", "name", "front_lidar");
+  expect_double("lidar_ns/lidar_3", "driver.dt", 0.05);
+  EXPECT_EQ(3U, params_hdl->params[2].num_params);
+
+  // A sequence of mappings, the first one overrides the next ones, and a key that is quoted
+  ASSERT_STREQ("lidar_ns/lidar_4", params_hdl->node_names[3]);
+  expect_integer("lidar_ns/lidar_4", "id", 13);
+  expect_string("lidar_ns/lidar_4", "name", "front_lidar");
+  expect_double("lidar_ns/lidar_4", "driver.dt", 0.01);
+  expect_double("lidar_ns/lidar_4", "driver.gain", 2.0);
+  expect_frames("lidar_ns/lidar_4");
+  expect_string("lidar_ns/lidar_4", "<<", "not a merge key");
+  EXPECT_EQ(6U, params_hdl->params[3].num_params);
+
+  // A merge key above the parameters, the merged parameters are the ones of the namespace
+  ASSERT_STREQ("camera", params_hdl->node_names[4]);
+  expect_integer("camera", "fps", 30);
+  ASSERT_STREQ("camera_ns", params_hdl->node_names[5]);
+  expect_integer("camera_ns", "fps", 30);
+  ASSERT_STREQ("camera_ns/camera_wide", params_hdl->node_names[6]);
+  expect_integer("camera_ns/camera_wide", "fps", 15);
 }
 
 // An alias in a single value has no anchor to refer to, unless the value defines it.

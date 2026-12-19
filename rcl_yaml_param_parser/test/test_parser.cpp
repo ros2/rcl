@@ -415,6 +415,7 @@ TEST(RclYamlParamParser, test_parse_file_with_bad_allocator) {
     "correct_config.yaml",
     "empty_string.yaml",
     "indented_name_space.yaml",
+    "merge_key_correct.yaml",
     "multi_ns_correct.yaml",
     "no_value1.yaml",
     "overlay.yaml",
