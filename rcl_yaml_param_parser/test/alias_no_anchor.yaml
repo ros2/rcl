@@ -5,5 +5,5 @@ lidar_ns:
   lidar_1:
     ros__parameters:
       id: 10
-      name: &FL "front_lidar"
+      name: "front_lidar"
       spec: *FL

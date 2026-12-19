@@ -1,0 +1,9 @@
+# config/test_yaml
+---
+
+lidar_ns:
+  lidar_1:
+    ros__parameters:
+      driver: &driver
+        dt: 0.01
+        backup: *driver

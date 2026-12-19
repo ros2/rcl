@@ -52,6 +52,7 @@ typedef pthread_once_t once_flag;
 #include "rmw/validate_node_name.h"
 
 #include "./impl/add_to_arrays.h"
+#include "./impl/event_stream.h"
 #include "./impl/parse.h"
 #include "./impl/namespace.h"
 #include "./impl/node_params.h"
@@ -1083,27 +1084,29 @@ rcutils_ret_t parse_file_events(
   RCUTILS_CHECK_ALLOCATOR_WITH_MSG(
     &allocator, "invalid allocator", return RCUTILS_RET_INVALID_ARGUMENT);
 
-  yaml_event_t event;
+  // The stream resolves the aliases, the events below are as if the file had none.
+  event_stream_t stream;
+  rcutils_ret_t ret = event_stream_init(&stream, parser, allocator);
+  if (RCUTILS_RET_OK != ret) {
+    return ret;
+  }
+
   size_t node_idx = 0;
   size_t parameter_idx = 0;
-  rcutils_ret_t ret = RCUTILS_RET_OK;
-  while (0 == done_parsing) {
-    if (RCUTILS_RET_OK != ret) {
-      break;
-    }
-    int success = yaml_parser_parse(parser, &event);
-    if (0 == success) {
+  while ((0 == done_parsing) && (RCUTILS_RET_OK == ret)) {
+    const yaml_event_t * event_ptr = event_stream_next(&stream);
+    if (NULL == event_ptr) {
       RCUTILS_SET_ERROR_MSG_WITH_FORMAT_STRING(
         "Error parsing a event near line %d", line_num);
       ret = RCUTILS_RET_ERROR;
       break;
     }
+    const yaml_event_t event = *event_ptr;
 
     line_num = ((uint32_t)(event.start_mark.line) + 1U);
     switch (event.type) {
       case YAML_STREAM_END_EVENT:
         done_parsing = 1;
-        yaml_event_delete(&event);
         break;
       case YAML_SCALAR_EVENT:
         {
@@ -1126,14 +1129,14 @@ rcutils_ret_t parse_file_events(
             if (0U == params_st->num_nodes) {
               RCUTILS_SET_ERROR_MSG_WITH_FORMAT_STRING(
                 "Cannot have a value before %s at line %d", PARAMS_KEY, line_num);
-              yaml_event_delete(&event);
-              return RCUTILS_RET_ERROR;
+              ret = RCUTILS_RET_ERROR;
+              break;
             }
             if (0U == params_st->params[node_idx].num_params) {
               RCUTILS_SET_ERROR_MSG_WITH_FORMAT_STRING(
                 "Cannot have a value before %s at line %d", PARAMS_KEY, line_num);
-              yaml_event_delete(&event);
-              return RCUTILS_RET_ERROR;
+              ret = RCUTILS_RET_ERROR;
+              break;
             }
             ret = parse_value(event, is_seq, node_idx, parameter_idx, &seq_data_type, params_st);
             if (RCUTILS_RET_OK != ret) {
@@ -1203,8 +1206,9 @@ rcutils_ret_t parse_file_events(
         map_depth--;
         break;
       case YAML_ALIAS_EVENT:
+        // The stream replaces an alias with the node it refers to.
         RCUTILS_SET_ERROR_MSG_WITH_FORMAT_STRING(
-          "Will not support aliasing at line %d\n", line_num);
+          "Internal error: unresolved alias at line %d", line_num);
         ret = RCUTILS_RET_ERROR;
         break;
       case YAML_STREAM_START_EVENT:
@@ -1219,8 +1223,8 @@ rcutils_ret_t parse_file_events(
         ret = RCUTILS_RET_ERROR;
         break;
     }
-    yaml_event_delete(&event);
   }
+  event_stream_fini(&stream);
   return ret;
 }
 
@@ -1235,16 +1239,26 @@ rcutils_ret_t parse_value_events(
 {
   bool is_seq = false;
   data_types_t seq_data_type = DATA_TYPE_UNKNOWN;
-  rcutils_ret_t ret = RCUTILS_RET_OK;
   bool done_parsing = false;
+
+  RCUTILS_CHECK_ARGUMENT_FOR_NULL(parser, RCUTILS_RET_INVALID_ARGUMENT);
+  RCUTILS_CHECK_ARGUMENT_FOR_NULL(params_st, RCUTILS_RET_INVALID_ARGUMENT);
+
+  // The stream resolves the aliases, the events below are as if the value had none.
+  event_stream_t stream;
+  rcutils_ret_t ret = event_stream_init(&stream, parser, params_st->allocator);
+  if (RCUTILS_RET_OK != ret) {
+    return ret;
+  }
+
   while (RCUTILS_RET_OK == ret && !done_parsing) {
-    yaml_event_t event;
-    int success = yaml_parser_parse(parser, &event);
-    if (0 == success) {
+    const yaml_event_t * event_ptr = event_stream_next(&stream);
+    if (NULL == event_ptr) {
       RCUTILS_SET_ERROR_MSG("Error parsing an event");
       ret = RCUTILS_RET_ERROR;
       break;
     }
+    const yaml_event_t event = *event_ptr;
     switch (event.type) {
       case YAML_STREAM_END_EVENT:
         done_parsing = true;
@@ -1271,7 +1285,8 @@ rcutils_ret_t parse_value_events(
         ret = RCUTILS_RET_ERROR;
         break;
       case YAML_ALIAS_EVENT:
-        RCUTILS_SET_ERROR_MSG("Aliasing not supported");
+        // The stream replaces an alias with the node it refers to.
+        RCUTILS_SET_ERROR_MSG("Internal error: unresolved alias");
         ret = RCUTILS_RET_ERROR;
         break;
       case YAML_MAPPING_START_EVENT:
@@ -1283,8 +1298,8 @@ rcutils_ret_t parse_value_events(
         ret = RCUTILS_RET_ERROR;
         break;
     }
-    yaml_event_delete(&event);
   }
+  event_stream_fini(&stream);
   return ret;
 }
 

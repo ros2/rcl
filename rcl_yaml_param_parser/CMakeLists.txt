@@ -19,6 +19,7 @@ endif()
 add_library(
   ${PROJECT_NAME}
   src/add_to_arrays.c
+  src/event_stream.c
   src/namespace.c
   src/node_params.c
   src/parse.c
@@ -65,6 +66,20 @@ if(BUILD_TESTING)
   find_package(performance_test_fixture REQUIRED)
 
   # Gtests
+  ament_add_gtest(test_event_stream
+    test/test_event_stream.cpp
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+  )
+  if(TARGET test_event_stream)
+    target_link_libraries(test_event_stream
+      ament_cmake_ros_core::ament_ros_cxx_standard
+      ${PROJECT_NAME}
+      osrf_testing_tools_cpp::memory_tools
+      rcutils::rcutils
+      yaml
+    )
+  endif()
+
   ament_add_gtest(test_namespace
     test/test_namespace.cpp
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
