@@ -1,0 +1,38 @@
+# config/test_yaml
+---
+
+lidar_ns:
+  lidar_1:
+    ros__parameters: &lidar
+      id: 10
+      name: "front_lidar"
+      driver: &driver
+        dt: 0.01
+        gain: 2.0
+        frames: ["lidar", "base"]
+  lidar_2:
+    ros__parameters:
+      <<: *lidar
+      id: 11
+      name: "rear_lidar"
+      driver:
+        <<: *driver
+        gain: 4.0
+  lidar_3:
+    ros__parameters:
+      id: 12
+      driver:
+        dt: 0.05
+      <<: *lidar
+  lidar_4:
+    ros__parameters:
+      <<: [{id: 13}, *lidar]
+      "<<": "not a merge key"
+camera: &camera
+  ros__parameters:
+    fps: 30
+camera_ns:
+  <<: *camera
+  camera_wide:
+    ros__parameters:
+      fps: 15

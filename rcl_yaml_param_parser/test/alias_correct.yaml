@@ -1,0 +1,29 @@
+# config/test_yaml
+---
+
+lidar_ns:
+  lidar_1:
+    ros__parameters: &lidar
+      id: 10
+      name: &FL "front_lidar"
+      spec: *FL
+      ports: &ports [2438, 2439, 2440]
+      backup_ports: *ports
+      driver: &driver
+        dt: 0.01
+        frames: ["lidar", "base"]
+        filter:
+          enabled: true
+      backup_driver: *driver
+      rates: [&fast 100.0, &slow 10.0, *slow, *fast]
+      tag: &tag !!str 1234
+      tag_copy: *tag
+  lidar_2:
+    ros__parameters: *lidar
+camera_left: &camera
+  ros__parameters:
+    fps: 30
+    name: *FL
+    driver:
+      spare: *driver
+camera_right: *camera

@@ -1,0 +1,12 @@
+# config/test_yaml
+---
+
+lidar_ns:
+  lidar_1:
+    ros__parameters:
+      name: &FL "front_lidar"
+---
+lidar_ns:
+  lidar_2:
+    ros__parameters:
+      name: *FL
