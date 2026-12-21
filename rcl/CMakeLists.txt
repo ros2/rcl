@@ -18,6 +18,7 @@ find_package(service_msgs REQUIRED)
 find_package(tracetools REQUIRED)
 find_package(type_description_interfaces REQUIRED)
 find_package(yaml REQUIRED)
+find_package(Threads REQUIRED)
 
 include(cmake/rcl_set_symbol_visibility_hidden.cmake)
 
@@ -92,6 +93,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE
   service_msgs::service_msgs
+  Threads::Threads
   tracetools::tracetools
   yaml
 )

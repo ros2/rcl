@@ -90,9 +90,9 @@ rcl_ret_t rcl_node_type_cache_fini(rcl_node_t * node);
  * Attribute          | Adherence
  * ------------------ | -------------
  * Allocates Memory   | Yes
- * Thread-Safe        | No
+ * Thread-Safe        | Yes
  * Uses Atomics       | No
- * Lock-Free          | Yes
+ * Lock-Free          | No
  *
  * \param[in] node the handle to the node whose type cache should be finalized
  * \param[in] type_hash hash of the type
@@ -121,9 +121,9 @@ rcl_ret_t rcl_node_type_cache_register_type(
  * Attribute          | Adherence
  * ------------------ | -------------
  * Allocates Memory   | Yes
- * Thread-Safe        | No
+ * Thread-Safe        | Yes
  * Uses Atomics       | No
- * Lock-Free          | Yes
+ * Lock-Free          | No
  *
  * \param[in] node the handle to the node whose type cache should be finalized
  * \param[in] type_hash type hash
@@ -144,13 +144,16 @@ rcl_ret_t rcl_node_type_cache_unregister_type(
  * The `type_info` field must point to an allocated `rcl_type_info_t` object to
  * which the type information will be written.
  *
+ * The returned pointers refer to data owned by the type cache. They stay valid
+ * only as long as the type remains registered with the node.
+ *
  * <hr>
  * Attribute          | Adherence
  * ------------------ | -------------
  * Allocates Memory   | No
- * Thread-Safe        | No
+ * Thread-Safe        | Yes
  * Uses Atomics       | No
- * Lock-Free          | Yes
+ * Lock-Free          | No
  *
  * \param[in] node the handle to the node whose type cache should be queried
  * \param[in] type_hash type hash
