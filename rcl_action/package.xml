@@ -5,12 +5,12 @@
   <version>10.6.3</version>
   <description>Package containing a C-based ROS action implementation</description>
 
-  <maintainer email="audrow@openrobotics.org">Audrow Nash</maintainer>
   <maintainer email="ivanpauno@ekumenlabs.com">Ivan Paunovic</maintainer>
   <maintainer email="william@openrobotics.org">William Woodall</maintainer>
 
   <license>Apache-2.0</license>
 
+  <author email="audrow@openrobotics.org">Audrow Nash</author>
   <author email="jacob@openrobotics.org">Jacob Perron</author>
 
   <buildtool_depend>ament_cmake_ros</buildtool_depend>

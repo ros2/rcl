@@ -5,13 +5,13 @@
   <version>10.6.3</version>
   <description>Parse a YAML parameter file and populate the C data structure.</description>
 
-  <maintainer email="audrow@openrobotics.org">Audrow Nash</maintainer>
   <maintainer email="ivanpauno@ekumenlabs.com">Ivan Paunovic</maintainer>
   <maintainer email="william@openrobotics.org">William Woodall</maintainer>
 
   <license>Apache-2.0</license>
 
   <author email="anup.pemmaiah@apex.ai">Anup Pemmaiah</author>
+  <author email="audrow@openrobotics.org">Audrow Nash</author>
   <author email="jacob@openrobotics.org">Jacob Perron</author>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
