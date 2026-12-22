@@ -1,0 +1,13 @@
+test_node:
+  ros__parameters:
+    unset_null: null
+    unset_capital: Null
+    unset_upper: NULL
+    unset_tilde: ~
+    quoted_null: "null"
+    keeps_value: 5
+    keeps_value: null
+    nested:
+      unset: null
+      set: true
+    last: 1.5

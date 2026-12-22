@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -607,6 +608,64 @@ TEST(test_file_parser, no_value1) {
   });
   bool res = rcl_parse_yaml_file(path, params_hdl);
   EXPECT_FALSE(res);
+}
+
+TEST(test_file_parser, null_value) {
+  rcutils_reset_error();
+  EXPECT_TRUE(rcutils_get_cwd(cur_dir, 1024)) << rcutils_get_error_string().str;
+  rcutils_allocator_t allocator = rcutils_get_default_allocator();
+  char * test_path = rcutils_join_path(cur_dir, "test", allocator);
+  ASSERT_TRUE(NULL != test_path) << rcutils_get_error_string().str;
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    allocator.deallocate(test_path, allocator.state);
+  });
+  char * path = rcutils_join_path(test_path, "null_value.yaml", allocator);
+  ASSERT_TRUE(NULL != path) << rcutils_get_error_string().str;
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    allocator.deallocate(path, allocator.state);
+  });
+  ASSERT_TRUE(rcutils_exists(path)) << "No test YAML file found at " << path;
+  rcl_params_t * params_hdl = rcl_yaml_node_struct_init(allocator);
+  ASSERT_TRUE(NULL != params_hdl) << rcutils_get_error_string().str;
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    rcl_yaml_node_struct_fini(params_hdl);
+  });
+
+  ASSERT_TRUE(rcl_parse_yaml_file(path, params_hdl)) << rcutils_get_error_string().str;
+
+  // A plain null leaves the parameter out. Look at the names, as rcl_yaml_node_struct_get() adds
+  // one that is missing.
+  ASSERT_EQ(1U, params_hdl->num_nodes);
+  const rcl_node_params_t * node_params = &params_hdl->params[0];
+  std::set<std::string> names;
+  for (size_t i = 0; i < node_params->num_params; ++i) {
+    names.insert(node_params->parameter_names[i]);
+  }
+  EXPECT_EQ(
+    (std::set<std::string>{"quoted_null", "keeps_value", "nested.set", "last"}), names);
+
+  // A quoted one is a string, and a null after a value does not remove it.
+  rcl_variant_t * quoted = rcl_yaml_node_struct_get("test_node", "quoted_null", params_hdl);
+  ASSERT_TRUE(NULL != quoted) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != quoted->string_value);
+  EXPECT_STREQ("null", quoted->string_value);
+  rcl_variant_t * kept = rcl_yaml_node_struct_get("test_node", "keeps_value", params_hdl);
+  ASSERT_TRUE(NULL != kept) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != kept->integer_value);
+  EXPECT_EQ(5, *kept->integer_value);
+
+  // The ones around the nulls are still there.
+  rcl_variant_t * set = rcl_yaml_node_struct_get("test_node", "nested.set", params_hdl);
+  ASSERT_TRUE(NULL != set) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != set->bool_value);
+  EXPECT_TRUE(*set->bool_value);
+  rcl_variant_t * last = rcl_yaml_node_struct_get("test_node", "last", params_hdl);
+  ASSERT_TRUE(NULL != last) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != last->double_value);
+  EXPECT_DOUBLE_EQ(1.5, *last->double_value);
 }
 
 TEST(test_file_parser, indented_ns) {
