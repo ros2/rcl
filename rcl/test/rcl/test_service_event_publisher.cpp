@@ -130,6 +130,8 @@ TEST_F(TestServiceEventPublisherFixture, test_service_event_publisher_nominal)
     sequence_number, guid);
   EXPECT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
 
+  test_msgs__srv__BasicTypes_Request__fini(&client_request);
+
   ret = rcl_service_event_publisher_fini(&service_event_publisher, this->node_ptr);
   EXPECT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
 }
@@ -192,6 +194,31 @@ TEST_F(TestServiceEventPublisherFixture, test_service_event_publisher_init_and_f
     EXPECT_EQ(RCL_RET_ERROR, ret) << rcl_get_error_string().str;
     rcutils_reset_error();
   }
+}
+
+/* Finalizing the service_event_publisher must not touch its clock, which may already be gone.
+ */
+TEST_F(TestServiceEventPublisherFixture, test_service_event_publisher_fini_after_clock_fini)
+{
+  rcl_allocator_t allocator = rcl_get_default_allocator();
+  rcl_clock_t * clock =
+    static_cast<rcl_clock_t *>(allocator.allocate(sizeof(rcl_clock_t), allocator.state));
+  ASSERT_NE(nullptr, clock);
+  ASSERT_EQ(RCL_RET_OK, rcl_clock_init(RCL_STEADY_TIME, clock, &allocator));
+
+  rcl_service_event_publisher_t service_event_publisher =
+    rcl_get_zero_initialized_service_event_publisher();
+  rcl_ret_t ret = rcl_service_event_publisher_init(
+    &service_event_publisher, node_ptr, clock, rcl_publisher_get_default_options(),
+    "test_service_event_publisher", srv_ts);
+  ASSERT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
+
+  // destroy the clock first, as happens when a node is destroyed before its services
+  ASSERT_EQ(RCL_RET_OK, rcl_clock_fini(clock));
+  allocator.deallocate(clock, allocator.state);
+
+  ret = rcl_service_event_publisher_fini(&service_event_publisher, node_ptr);
+  EXPECT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
 }
 
 /* Test sending service introspection message via service_event_publisher.h
@@ -341,9 +368,9 @@ TEST_F(TestServiceEventPublisherFixture, test_service_event_publisher_utils)
   service_event_publisher.clock = nullptr;
   EXPECT_FALSE(rcl_service_event_publisher_is_valid(&service_event_publisher));
 
+  // finalizing doesn't need the clock
   ret = rcl_service_event_publisher_fini(&service_event_publisher, node_ptr);
-  EXPECT_EQ(RCL_RET_ERROR, ret) << rcl_get_error_string().str;
-  rcutils_reset_error();
+  EXPECT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
 
   service_event_publisher.clock = clock_ptr;
   ret = rcl_service_event_publisher_fini(&service_event_publisher, node_ptr);

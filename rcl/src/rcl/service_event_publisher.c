@@ -171,9 +171,11 @@ rcl_ret_t rcl_service_event_publisher_fini(
   RCUTILS_CAN_RETURN_WITH_ERROR_OF(RCL_RET_ERROR);
   RCUTILS_CAN_RETURN_WITH_ERROR_OF(RCL_RET_BAD_ALLOC);
 
-  if (!rcl_service_event_publisher_is_valid(service_event_publisher)) {
-    return RCL_RET_ERROR;
-  }
+  // Don't use rcl_service_event_publisher_is_valid() here: it dereferences the clock, which the
+  // caller doesn't have to keep alive while finalizing (e.g. the node and its clock may be
+  // destroyed before the service or client that uses them), and finalizing doesn't need it.
+  RCL_CHECK_FOR_NULL_WITH_MSG(
+    service_event_publisher, "service_event_publisher is invalid", return RCL_RET_ERROR);
 
   if (!rcl_node_is_valid_except_context(node)) {
     return RCL_RET_NODE_INVALID;
