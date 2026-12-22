@@ -255,8 +255,6 @@ TEST_F(TestPublisherNetworkFlowEndpoints, test_publisher_get_network_flow_endpoi
   bool pub_2_is_valid = rcl_publisher_is_valid(&this->publisher_2);
   rcl_reset_error();
   if (pub_2_is_valid) {
-    rcl_network_flow_endpoint_array_t network_flow_endpoint_array_2 =
-      rcl_get_zero_initialized_network_flow_endpoint_array();
     ret_2 = rcl_publisher_get_network_flow_endpoints(
       &this->publisher_2, &allocator, &network_flow_endpoint_array_2);
     EXPECT_TRUE(ret_2 == RCL_RET_OK || ret_2 == RCL_RET_UNSUPPORTED);
@@ -356,8 +354,6 @@ TEST_F(TestSubscriptionNetworkFlowEndpoints, test_subscription_get_network_flow_
   rcl_network_flow_endpoint_array_t network_flow_endpoint_array_2 =
     rcl_get_zero_initialized_network_flow_endpoint_array();
   if (rcl_subscription_is_valid(&this->subscription_2)) {
-    rcl_network_flow_endpoint_array_t network_flow_endpoint_array_2 =
-      rcl_get_zero_initialized_network_flow_endpoint_array();
     ret_2 = rcl_subscription_get_network_flow_endpoints(
       &this->subscription_2, &allocator, &network_flow_endpoint_array_2);
     EXPECT_TRUE(ret_2 == RCL_RET_OK || ret_2 == RCL_RET_UNSUPPORTED);
@@ -391,11 +387,15 @@ TEST_F(TestSubscriptionNetworkFlowEndpoints, test_subscription_get_network_flow_
           strcmp_ret);
       }
     }
-
-    // Release resources
-    rcl_network_flow_endpoint_array_fini(&network_flow_endpoint_array_1);
-    rcl_network_flow_endpoint_array_fini(&network_flow_endpoint_array_2);
   } else {
     rcl_reset_error();
+  }
+
+  // Release resources
+  if (RCL_RET_OK == ret_1) {
+    EXPECT_EQ(RCL_RET_OK, rcl_network_flow_endpoint_array_fini(&network_flow_endpoint_array_1));
+  }
+  if (RCL_RET_OK == ret_2) {
+    EXPECT_EQ(RCL_RET_OK, rcl_network_flow_endpoint_array_fini(&network_flow_endpoint_array_2));
   }
 }

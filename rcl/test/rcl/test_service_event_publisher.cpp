@@ -118,6 +118,7 @@ TEST_F(TestServiceEventPublisherFixture, test_service_event_publisher_nominal)
 
   test_msgs__srv__BasicTypes_Request client_request;
   test_msgs__srv__BasicTypes_Request__init(&client_request);
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT({test_msgs__srv__BasicTypes_Request__fini(&client_request);});
 
   client_request.bool_value = false;
   client_request.uint8_value = 1;

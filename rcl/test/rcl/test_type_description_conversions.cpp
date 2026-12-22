@@ -100,6 +100,7 @@ TEST(TestTypeDescriptionConversions, actually_empty_sources_ok) {
   const auto * sources = ts->get_type_description_sources_func(ts);
   auto * msg = rcl_convert_type_source_sequence_runtime_to_msg(sources);
   ASSERT_NE(nullptr, msg);
+  type_description_interfaces__msg__TypeSource__Sequence__destroy(msg);
 }
 
 TEST(TestTypeDescriptionConversions, type_source_sequence_invalid_input) {

@@ -106,6 +106,8 @@ TEST(TestTypeVersionHash, field_type_from_install) {
   ASSERT_EQ(direct_hash.version, validation_hash->version);
   ASSERT_EQ(0, memcmp(direct_hash.value, hash_from_repr.value, ROSIDL_TYPE_HASH_SIZE));
   ASSERT_EQ(0, memcmp(direct_hash.value, validation_hash->value, ROSIDL_TYPE_HASH_SIZE));
+
+  type_description_interfaces__msg__TypeDescription__destroy(td_msg);
 }
 
 
@@ -226,4 +228,6 @@ TEST(TestTypeVersionHash, nested_real_type) {
   ASSERT_EQ(direct_hash.version, validation_hash.version);
   ASSERT_EQ(0, memcmp(direct_hash.value, hash_from_repr.value, ROSIDL_TYPE_HASH_SIZE));
   ASSERT_EQ(0, memcmp(direct_hash.value, validation_hash.value, ROSIDL_TYPE_HASH_SIZE));
+
+  type_description_interfaces__msg__TypeDescription__destroy(td_msg);
 }
