@@ -965,7 +965,7 @@ void event_callback(const void * user_data, size_t number_of_events)
  */
 TEST_F(TestEventFixture, test_pub_matched_unmatched_event)
 {
-  if (std::string(rmw_get_implementation_identifier()).find("rmw_zenoh_cpp") == 0) {
+  if (!rcl_publisher_event_type_is_supported(RCL_PUBLISHER_MATCHED)) {
     GTEST_SKIP();
   }
 
@@ -1080,7 +1080,7 @@ TEST_F(TestEventFixture, test_pub_matched_unmatched_event)
  */
 TEST_F(TestEventFixture, test_sub_matched_unmatched_event)
 {
-  if (std::string(rmw_get_implementation_identifier()).find("rmw_zenoh_cpp") == 0) {
+  if (!rcl_subscription_event_type_is_supported(RCL_SUBSCRIPTION_MATCHED)) {
     GTEST_SKIP();
   }
 
@@ -1287,7 +1287,7 @@ TEST_F(TestEventFixture, test_pub_previous_matched_event)
 
 TEST_F(TestEventFixture, test_sub_previous_matched_event)
 {
-  if (std::string(rmw_get_implementation_identifier()).find("rmw_zenoh_cpp") == 0) {
+  if (!rcl_subscription_event_type_is_supported(RCL_SUBSCRIPTION_MATCHED)) {
     GTEST_SKIP();
   }
 
