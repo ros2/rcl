@@ -2,8 +2,8 @@
 Changelog for package rcl_action
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+10.4.7 (2026-12-23)
+-------------------
 * Wait for the expected publisher count in the introspection tests (`#1376 <https://github.com/ros2/rcl/issues/1376>`_)
   The action client and server introspection tests check the number of
   service event publishers right after configuring introspection.  Some
