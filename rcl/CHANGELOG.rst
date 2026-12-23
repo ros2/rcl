@@ -2,6 +2,19 @@
 Changelog for package rcl
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Fix unaligned size_t load in get_type_hash_hashmap_key (`#1378 <https://github.com/ros2/rcl/issues/1378>`_) (`#1380 <https://github.com/ros2/rcl/issues/1380>`_)
+  rosidl_type_hash_t.value follows the version byte, so it is not
+  guaranteed to be aligned for a size_t load. UBSan reports a
+  misaligned load in get_type_hash_hashmap_key() during node/rosout
+  initialization. Copy the first sizeof(size_t) bytes into a properly
+  aligned local with memcpy instead of casting the byte array.
+  Fixes `#1367 <https://github.com/ros2/rcl/issues/1367>`_
+  (cherry picked from commit 8d66950591a60faa0bf811c77afab71b173b3cec)
+  Co-authored-by: SIDDARTHA REDDY <75976672+SIDDARTHAREDDY8@users.noreply.github.com>
+* Contributors: mergify[bot]
+
 10.4.6 (2026-12-04)
 -------------------
 * Add rcl_timer_set_on_schedule_change_callback (`#1352 <https://github.com/ros2/rcl/issues/1352>`_) (`#1362 <https://github.com/ros2/rcl/issues/1362>`_)

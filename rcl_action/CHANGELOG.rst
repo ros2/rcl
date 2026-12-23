@@ -2,6 +2,22 @@
 Changelog for package rcl_action
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Wait for the expected publisher count in the introspection tests (`#1376 <https://github.com/ros2/rcl/issues/1376>`_)
+  The action client and server introspection tests check the number of
+  service event publishers right after configuring introspection.  Some
+  RMW implementations update the graph asynchronously, even for a node's
+  own publishers (rmw_cyclonedds_cpp feeds its graph cache from the
+  built-in discovery topics), so the count may not have caught up yet
+  and the check can fail spuriously.
+  Poll for up to 10 seconds until the expected count shows up instead.
+  rcl_wait_for_publishers() cannot be used here, since it only waits for
+  at least the given count, and these checks also expect the count to
+  drop to zero when introspection is turned off.
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+* Contributors: Chris Lalancette
+
 10.4.6 (2026-12-04)
 -------------------
 
