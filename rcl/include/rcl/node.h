@@ -596,6 +596,14 @@ rcl_ret_t rcl_node_type_description_service_init(
  * This function may be called to handle incoming requests by any client starting the service.
  * It is not intended to be called directly by users.
  *
+ * The request's type_hash selects the type description to return. If the
+ * request also provides a non-empty type_name, it must match the type name
+ * registered for that hash: a request with a valid hash and a non-matching
+ * type_name fails (successful is false, with the reason in failure_reason)
+ * instead of returning the description for the hash. An empty type_name
+ * imposes no such check. Handled failures are reported only in the
+ * response; they do not leave rcutils error state set on the calling thread.
+ *
  * <hr>
  * Attribute          | Adherence
  * ------------------ | -------------
