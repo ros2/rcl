@@ -731,7 +731,8 @@ TEST_F(TestSubscriptionFixture, test_subscription_option) {
 }
 
 TEST_F(TestSubscriptionFixture, test_subscription_loan_disable) {
-  bool is_fastdds = (std::string(rmw_get_implementation_identifier()).find("rmw_fastrtps") == 0);
+  const std::string rmw_id = rmw_get_implementation_identifier();
+  const bool is_fastdds = rmw_id == "rmw_fastdds_cpp" || rmw_id.find("rmw_fastrtps") == 0;
   const rosidl_message_type_support_t * ts =
     ROSIDL_GET_MSG_TYPE_SUPPORT(test_msgs, msg, BasicTypes);
   constexpr char topic[] = "pod_msg";
@@ -1250,7 +1251,8 @@ TEST_F(TestSubscriptionFixture, test_subscription_not_initialized_with_content_f
   size_t expression_parameters2_count = sizeof(expression_parameters2) / sizeof(char *);
   bool is_cft_support =
     (std::string(rmw_get_implementation_identifier()).find("rmw_connextdds") == 0 ||
-    std::string(rmw_get_implementation_identifier()).find("rmw_fastrtps_cpp") == 0);
+    std::string(rmw_get_implementation_identifier()).find("rmw_fastrtps_cpp") == 0 ||
+    std::string(rmw_get_implementation_identifier()).find("rmw_fastdds_cpp") == 0);
   {
     rcl_subscription_content_filter_options_t options =
       rcl_get_zero_initialized_subscription_content_filter_options();
@@ -1840,14 +1842,15 @@ TEST_F(TestSubscriptionFixtureInit, test_bad_rcl_subscription_get_content_filter
 
 TEST_F(TestSubscriptionFixtureInit, test_rcl_subscription_is_cft_supported) {
   // The current implementations for content filter support
-  // rmw_fastrtps_cpp: Yes
+  // rmw_fastdds_cpp (formerly rmw_fastrtps_cpp): Yes
   // rmw_connextdds: Yes
   // rmw_cyclonedds: No
   // rmw_zenoh: No
   const char * impl_id = rmw_get_implementation_identifier();
   bool is_cft_support =
     (strncmp(impl_id, "rmw_connextdds", strlen("rmw_connextdds")) == 0 ||
-    strncmp(impl_id, "rmw_fastrtps_cpp", strlen("rmw_fastrtps_cpp")) == 0);
+    strncmp(impl_id, "rmw_fastrtps_cpp", strlen("rmw_fastrtps_cpp")) == 0 ||
+    strncmp(impl_id, "rmw_fastdds_cpp", strlen("rmw_fastdds_cpp")) == 0);
 
   EXPECT_EQ(is_cft_support, rcl_subscription_is_cft_supported(&subscription));
 }

@@ -29,7 +29,12 @@ import unittest
         ('@rmw_implementation@', 'garbage'),
         ('garbage', 'garbage'),
         ('', ''),
-    ]
+    ] + ([
+        ('rmw_fastrtps_cpp', None),
+        ('rmw_fastrtps_cpp', '@rmw_implementation@'),
+        ('@rmw_implementation@', 'rmw_fastrtps_cpp'),
+        ('rmw_fastrtps_cpp', 'garbage'),
+    ] if '@rmw_implementation@' == 'rmw_fastdds_cpp' else [])
 )
 def generate_test_description(
     rmw_implementation_env,
