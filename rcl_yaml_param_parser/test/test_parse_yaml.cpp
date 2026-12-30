@@ -844,6 +844,35 @@ TEST(test_file_parser, tag_incorrect_config) {
   }
 }
 
+TEST(test_file_parser, redefinition_with_another_type_replaces_value) {
+  rcutils_reset_error();
+  rcutils_allocator_t allocator = rcutils_get_default_allocator();
+  rcl_params_t * params = rcl_yaml_node_struct_init(allocator);
+  ASSERT_NE(nullptr, params) << rcutils_get_error_string().str;
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    rcl_yaml_node_struct_fini(params);
+  });
+
+  ASSERT_TRUE(rcl_parse_yaml_value("node", "param", "5", params));
+  ASSERT_TRUE(rcl_parse_yaml_value("node", "param", "hello", params));
+  rcl_variant_t * value = rcl_yaml_node_struct_get("node", "param", params);
+  ASSERT_NE(nullptr, value);
+  EXPECT_EQ(nullptr, value->integer_value);
+  ASSERT_NE(nullptr, value->string_value);
+  EXPECT_STREQ("hello", value->string_value);
+
+  ASSERT_TRUE(rcl_parse_yaml_value("node", "param", "[1, 2]", params));
+  EXPECT_EQ(nullptr, value->string_value);
+  ASSERT_NE(nullptr, value->integer_array_value);
+  EXPECT_EQ(2u, value->integer_array_value->size);
+
+  ASSERT_TRUE(rcl_parse_yaml_value("node", "param", "2.5", params));
+  EXPECT_EQ(nullptr, value->integer_array_value);
+  ASSERT_NE(nullptr, value->double_value);
+  EXPECT_DOUBLE_EQ(2.5, *value->double_value);
+}
+
 int32_t main(int32_t argc, char ** argv)
 {
   ::testing::InitGoogleTest(&argc, argv);
