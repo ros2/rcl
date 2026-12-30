@@ -59,6 +59,12 @@ extern "C"
 
 // *INDENT-ON*
 
+static const char *
+canonical_rmw_identifier(const char * identifier)
+{
+  return strcmp(identifier, "rmw_fastrtps_cpp") == 0 ? "rmw_fastdds_cpp" : identifier;
+}
+
 rcl_ret_t rcl_rmw_implementation_identifier_check(void)
 {
   // If the environment variable RMW_IMPLEMENTATION is set, or
@@ -109,7 +115,11 @@ rcl_ret_t rcl_rmw_implementation_identifier_check(void)
   }
 
   // If both environment variables are set, and they do not match, print an error and exit.
-  if (expected_rmw_impl && asserted_rmw_impl && strcmp(expected_rmw_impl, asserted_rmw_impl) != 0) {
+  if (expected_rmw_impl && asserted_rmw_impl &&
+    strcmp(
+      canonical_rmw_identifier(expected_rmw_impl),
+      canonical_rmw_identifier(asserted_rmw_impl)) != 0)
+  {
     RCL_SET_ERROR_MSG_WITH_FORMAT_STRING(
       "Values of RMW_IMPLEMENTATION ('%s') and RCL_ASSERT_RMW_ID_MATCHES ('%s') environment "
       "variables do not match, exiting with %d.",
@@ -122,7 +132,7 @@ rcl_ret_t rcl_rmw_implementation_identifier_check(void)
   // Collapse the expected_rmw_impl and asserted_rmw_impl variables so only expected_rmw_impl needs
   // to be used from now on.
   if (expected_rmw_impl && asserted_rmw_impl) {
-    // The strings at this point must be equal.
+    // Both values refer to the same RMW implementation.
     // No need for asserted_rmw_impl anymore, free the memory.
     allocator.deallocate(asserted_rmw_impl, allocator.state);
     asserted_rmw_impl = NULL;
@@ -151,7 +161,10 @@ rcl_ret_t rcl_rmw_implementation_identifier_check(void)
       ret = RCL_RET_ERROR;
       goto cleanup;
     }
-    if (strcmp(actual_rmw_impl_id, expected_rmw_impl) != 0) {
+    if (strcmp(
+        canonical_rmw_identifier(actual_rmw_impl_id),
+        canonical_rmw_identifier(expected_rmw_impl)) != 0)
+    {
       RCL_SET_ERROR_MSG_WITH_FORMAT_STRING(
         "Expected RMW implementation identifier of '%s' but instead found '%s', exiting with %d.",
         expected_rmw_impl,
