@@ -55,6 +55,7 @@ typedef pthread_once_t once_flag;
 #include "./impl/parse.h"
 #include "./impl/namespace.h"
 #include "./impl/node_params.h"
+#include "./impl/yaml_variant.h"
 #include "rcl_yaml_param_parser/parser.h"
 #include "rcl_yaml_param_parser/visibility_control.h"
 
@@ -331,6 +332,12 @@ rcutils_ret_t parse_value(
     RCUTILS_SET_ERROR_MSG_WITH_FORMAT_STRING(
       "Error parsing value %s at line %d", value, line_num);
     return RCUTILS_RET_ERROR;
+  }
+
+  // A parameter holds a single value. If it was given before, possibly with another type,
+  // drop the earlier value: a scalar replaces it, and so does the first item of a sequence.
+  if (!is_seq || DATA_TYPE_UNKNOWN == *seq_data_type) {
+    rcl_yaml_variant_fini(param_value, allocator);
   }
 
   rcutils_ret_t ret = RCUTILS_RET_OK;
