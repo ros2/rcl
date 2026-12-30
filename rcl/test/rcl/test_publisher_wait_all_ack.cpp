@@ -46,7 +46,8 @@ public:
 
   void SetUp()
   {
-    bool is_fastdds = (std::string(rmw_get_implementation_identifier()).find("rmw_fastrtps") == 0);
+    const std::string rmw_id = rmw_get_implementation_identifier();
+    const bool is_fastdds = rmw_id == "rmw_fastdds_cpp" || rmw_id.find("rmw_fastrtps") == 0;
 
     if (is_fastdds) {
       // By default, fastdds use intraprocess mode in this scenario. But this leads to high-speed

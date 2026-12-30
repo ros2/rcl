@@ -394,7 +394,8 @@ TEST_F(TestPublisherFixture, test_publisher_option) {
 }
 
 TEST_F(TestPublisherFixture, test_publisher_loan_disable) {
-  bool is_fastdds = (std::string(rmw_get_implementation_identifier()).find("rmw_fastrtps") == 0);
+  const std::string rmw_id = rmw_get_implementation_identifier();
+  const bool is_fastdds = rmw_id == "rmw_fastdds_cpp" || rmw_id.find("rmw_fastrtps") == 0;
   const rosidl_message_type_support_t * ts =
     ROSIDL_GET_MSG_TYPE_SUPPORT(test_msgs, msg, BasicTypes);
   constexpr char topic_name[] = "pod_msg";
