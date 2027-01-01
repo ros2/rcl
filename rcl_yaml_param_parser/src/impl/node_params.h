@@ -61,6 +61,15 @@ rcutils_ret_t node_params_reallocate(
   const rcutils_allocator_t allocator);
 
 ///
+/// Remove the parameter at the given index, and any other entry with the same name
+///
+RCL_YAML_PARAM_PARSER_PUBLIC
+void node_params_remove(
+  rcl_node_params_t * node_params,
+  size_t parameter_idx,
+  const rcutils_allocator_t allocator);
+
+///
 /// Finalize rcl_node_params_t structure
 ///
 RCL_YAML_PARAM_PARSER_PUBLIC

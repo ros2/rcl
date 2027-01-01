@@ -114,6 +114,42 @@ rcutils_ret_t node_params_reallocate(
   return RCUTILS_RET_OK;
 }
 
+void node_params_remove(
+  rcl_node_params_t * node_params,
+  size_t parameter_idx,
+  const rcutils_allocator_t allocator)
+{
+  if (NULL == node_params || parameter_idx >= node_params->num_params) {
+    return;
+  }
+
+  char ** names = node_params->parameter_names;
+  rcl_variant_t * values = node_params->parameter_values;
+  char * const removed_name = names[parameter_idx];
+
+  // A nested parameter that is set more than once has one entry for each time, so check them all.
+  size_t num_kept = 0U;
+  for (size_t i = 0U; i < node_params->num_params; ++i) {
+    if (i == parameter_idx || 0 == strcmp(names[i], removed_name)) {
+      rcl_yaml_variant_fini(&values[i], allocator);
+      if (i != parameter_idx) {
+        allocator.deallocate(names[i], allocator.state);
+      }
+      continue;
+    }
+    names[num_kept] = names[i];
+    values[num_kept] = values[i];
+    ++num_kept;
+  }
+  allocator.deallocate(removed_name, allocator.state);
+
+  // The unused entries have to be zero, as they are when first allocated.
+  const size_t num_removed = node_params->num_params - num_kept;
+  memset(&names[num_kept], 0, num_removed * sizeof(char *));
+  memset(&values[num_kept], 0, num_removed * sizeof(rcl_variant_t));
+  node_params->num_params = num_kept;
+}
+
 void rcl_yaml_node_params_fini(
   rcl_node_params_t * node_params_st,
   const rcutils_allocator_t allocator)

@@ -180,6 +180,20 @@ _get_binary_array(
   const rcutils_allocator_t allocator);
 
 ///
+/// Check for a plain YAML null. A quoted or tagged one is not a null.
+///
+static bool
+_is_null_event(const yaml_event_t * const event)
+{
+  if (NULL != event->data.scalar.tag || YAML_PLAIN_SCALAR_STYLE != event->data.scalar.style) {
+    return false;
+  }
+  const char * const value = (const char *)event->data.scalar.value;
+  return 0 == strcmp(value, "null") || 0 == strcmp(value, "Null") ||
+         0 == strcmp(value, "NULL") || 0 == strcmp(value, "~");
+}
+
+///
 /// Determine the type of the value and return the converted value
 /// NOTE: Only canonical forms supported as of now
 ///
@@ -1134,6 +1148,14 @@ rcutils_ret_t parse_file_events(
                 "Cannot have a value before %s at line %d", PARAMS_KEY, line_num);
               yaml_event_delete(&event);
               return RCUTILS_RET_ERROR;
+            }
+            if (!is_seq && _is_null_event(&event)) {
+              /// The parameter is unset, which also clears a value from earlier in this file or
+              /// from a previous one. Only files do this: a null from rcl_parse_yaml_value() is
+              /// still a string.
+              node_params_remove(&(params_st->params[node_idx]), parameter_idx, allocator);
+              is_key = true;
+              break;
             }
             ret = parse_value(event, is_seq, node_idx, parameter_idx, &seq_data_type, params_st);
             if (RCUTILS_RET_OK != ret) {

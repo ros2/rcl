@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -607,6 +608,57 @@ TEST(test_file_parser, no_value1) {
   });
   bool res = rcl_parse_yaml_file(path, params_hdl);
   EXPECT_FALSE(res);
+}
+
+// Look at the names directly, as rcl_yaml_node_struct_get() adds one that is missing.
+static std::multiset<std::string> get_parameter_names(const rcl_node_params_t & node_params)
+{
+  return {node_params.parameter_names, node_params.parameter_names + node_params.num_params};
+}
+
+TEST(test_file_parser, null_value) {
+  rcutils_reset_error();
+  EXPECT_TRUE(rcutils_get_cwd(cur_dir, 1024)) << rcutils_get_error_string().str;
+  rcutils_allocator_t allocator = rcutils_get_default_allocator();
+  const std::string test_path = std::string(cur_dir) + "/test/";
+  rcl_params_t * params_hdl = rcl_yaml_node_struct_init(allocator);
+  ASSERT_TRUE(NULL != params_hdl) << rcutils_get_error_string().str;
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    rcl_yaml_node_struct_fini(params_hdl);
+  });
+
+  ASSERT_TRUE(rcl_parse_yaml_file((test_path + "null_value.yaml").c_str(), params_hdl)) <<
+    rcutils_get_error_string().str;
+  ASSERT_EQ(1U, params_hdl->num_nodes);
+  EXPECT_EQ(
+    (std::multiset<std::string>{"quoted_null", "set_again", "nested.set", "last"}),
+    get_parameter_names(params_hdl->params[0]));
+
+  rcl_variant_t * quoted = rcl_yaml_node_struct_get("test_node", "quoted_null", params_hdl);
+  ASSERT_TRUE(NULL != quoted) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != quoted->string_value);
+  EXPECT_STREQ("null", quoted->string_value);
+  rcl_variant_t * set_again = rcl_yaml_node_struct_get("test_node", "set_again", params_hdl);
+  ASSERT_TRUE(NULL != set_again) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != set_again->integer_value);
+  EXPECT_EQ(6, *set_again->integer_value);
+  rcl_variant_t * set = rcl_yaml_node_struct_get("test_node", "nested.set", params_hdl);
+  ASSERT_TRUE(NULL != set) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != set->bool_value);
+  EXPECT_TRUE(*set->bool_value);
+
+  // A null in a second file clears the value from the first one.
+  ASSERT_TRUE(rcl_parse_yaml_file((test_path + "null_value_overlay.yaml").c_str(), params_hdl)) <<
+    rcutils_get_error_string().str;
+  ASSERT_EQ(1U, params_hdl->num_nodes);
+  EXPECT_EQ(
+    (std::multiset<std::string>{"set_again", "last", "nested.added"}),
+    get_parameter_names(params_hdl->params[0]));
+  rcl_variant_t * last = rcl_yaml_node_struct_get("test_node", "last", params_hdl);
+  ASSERT_TRUE(NULL != last) << rcutils_get_error_string().str;
+  ASSERT_TRUE(NULL != last->double_value);
+  EXPECT_DOUBLE_EQ(1.5, *last->double_value);
 }
 
 TEST(test_file_parser, indented_ns) {
