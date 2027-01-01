@@ -5,8 +5,10 @@ test_node:
     unset_upper: NULL
     unset_tilde: ~
     quoted_null: "null"
-    keeps_value: 5
-    keeps_value: null
+    cleared: 5
+    cleared: null
+    set_again: null
+    set_again: 6
     nested:
       unset: null
       set: true

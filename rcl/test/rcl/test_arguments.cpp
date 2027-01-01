@@ -1047,6 +1047,32 @@ TEST_F(TestArgumentsFixture, test_param_argument_multiple) {
   EXPECT_FALSE(bool_value);
 }
 
+TEST_F(TestArgumentsFixture, test_param_argument_null_is_a_string) {
+  const char * const argv[] = {"process_name", "--ros-args", "-p", "some_node:frame:=null"};
+  const int argc = sizeof(argv) / sizeof(const char *);
+
+  rcl_arguments_t parsed_args = rcl_get_zero_initialized_arguments();
+  rcl_ret_t ret = rcl_parse_arguments(argc, argv, rcl_get_default_allocator(), &parsed_args);
+  ASSERT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    EXPECT_EQ(RCL_RET_OK, rcl_arguments_fini(&parsed_args));
+  });
+
+  rcl_params_t * params = NULL;
+  ret = rcl_arguments_get_param_overrides(&parsed_args, &params);
+  ASSERT_EQ(RCL_RET_OK, ret) << rcl_get_error_string().str;
+  OSRF_TESTING_TOOLS_CPP_SCOPE_EXIT(
+  {
+    rcl_yaml_node_struct_fini(params);
+  });
+
+  rcl_variant_t * param_value = rcl_yaml_node_struct_get("some_node", "frame", params);
+  ASSERT_TRUE(NULL != param_value);
+  ASSERT_TRUE(NULL != param_value->string_value);
+  EXPECT_STREQ("null", param_value->string_value);
+}
+
 TEST_F(TestArgumentsFixture, test_param_arguments_copy) {
   const std::string parameters_filepath1 = (test_path / "test_parameters.1.yaml").string();
   const std::string parameters_filepath2 = (test_path / "test_parameters.2.yaml").string();

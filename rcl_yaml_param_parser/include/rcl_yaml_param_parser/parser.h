@@ -88,6 +88,9 @@ void rcl_yaml_node_struct_fini(
   rcl_params_t * params_st);
 
 /// \brief Parse the YAML file and populate \p params_st
+/// \details A parameter whose value is a plain null (`null`, `Null`, `NULL` or `~`) is left out of
+///   \p params_st. If \p params_st already has a value for it under the same node name, that value
+///   is removed.
 /// \pre Given \p params_st must be a valid parameter struct
 ///   as returned by `rcl_yaml_node_struct_init()`
 /// \param[in] file_path is the path to the YAML file
@@ -99,6 +102,7 @@ bool rcl_parse_yaml_file(
   rcl_params_t * params_st);
 
 /// \brief Parse a parameter value as a YAML string, updating params_st accordingly
+/// \details Unlike in rcl_parse_yaml_file(), a plain null is read as a string.
 /// \param[in] node_name is the name of the node to which the parameter belongs
 /// \param[in] param_name is the name of the parameter whose value will be parsed
 /// \param[in] yaml_value is the parameter value as a YAML string to be parsed

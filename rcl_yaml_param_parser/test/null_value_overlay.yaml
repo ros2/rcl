@@ -1,0 +1,6 @@
+test_node:
+  ros__parameters:
+    quoted_null: null
+    nested:
+      set: null
+      added: 7
